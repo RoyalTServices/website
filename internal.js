@@ -30,7 +30,7 @@ async function api(url,options={}) {
   const finish=beginLoading(options.method&&options.method!=='GET'?'Saving…':'Loading…');
   try {
   let res;try{res=await fetch(url,{...options,headers:options.binary?options.headers:{'Content-Type':'application/json',...options.headers},signal:AbortSignal.timeout(options.binary?30000:20000)});}catch{throw Error('Unable to connect. Please try again.');}
-  finish.progress(50);let data;try{data=await res.json();finish.progress(100);}catch{throw Error('The service returned an unreadable response.');}
+  let data;try{data=await res.json();}catch{throw Error('The service returned an unreadable response.');}
   if(!res.ok){if(res.status===401&&user){user=null;revision++;login();}throw Error(data.error||'The operation could not be completed.');}return data;
   }finally{finish();}
 }

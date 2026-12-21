@@ -1,6 +1,6 @@
 # Royal T staff workspace
 
-Loading notifications show a centered circular spinner and percentage based on completed request steps (request started, response received, response read). They disappear when the operation finishes, including errors; percentages do not estimate remaining time. Concurrent requests share one notification.
+Loading notifications show a centered circle of eight animated dots, without percentage numbers. They disappear when the operation finishes, including errors. Concurrent requests share one notification.
 
 Each vendor row has a Delete option. Confirming removes the vendor from active lists and new-payment dropdowns while retaining its saved identity for existing payment history. Existing payments can retain the removed vendor when edited. The local `20261222000004_vendor_deletion.sql` migration prepares this behavior without applying any hosted changes.
 

@@ -129,7 +129,7 @@ export function mountAssistant() {
       try {
         if (connected) {
           const response = await fetch(config.assistantIssueEndpoint, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload), signal:AbortSignal.timeout(15000)});
-          finishLoading.progress(50);if (!response.ok) throw Error('Your issue could not be sent. Your details are still here. Please try again.');
+          if (!response.ok) throw Error('Your issue could not be sent. Your details are still here. Please try again.');
           result.textContent = 'Issue received by the support service. The team will review it and reply using your email.';
           session.stage = 'submitted';
           form.querySelectorAll('input, textarea').forEach(field => field.disabled = true);

@@ -8,9 +8,8 @@ test('overlapping operations share a spinner and keep it until every operation f
   try{
     const first=beginLoading('Loading…',d),second=beginLoading('Saving…',d);
     assert.equal(d.querySelectorAll('.loading-notice').length,1);assert.equal(d.querySelectorAll('.loading-notice .loading-spinner').length,1);
-    assert.equal(d.querySelector('.loading-message').textContent,'Saving…');assert.equal(d.querySelector('.loading-progress').textContent,'0%');
-    first.progress(50);second.progress(100);assert.equal(d.querySelector('.loading-progress').textContent,'75%');
-    second();second();assert.equal(d.querySelector('.loading-message').textContent,'Loading…');assert.equal(d.querySelector('.loading-progress').textContent,'50%');
+    assert.equal(d.querySelector('.loading-message').textContent,'Saving…');assert.equal(d.querySelectorAll('.loading-notice .loading-dot').length,8);assert.equal(d.querySelector('.loading-progress'),null);assert.doesNotMatch(d.querySelector('.loading-notice').textContent,/%/);
+    second();second();assert.equal(d.querySelector('.loading-message').textContent,'Loading…');
     first();assert.equal(d.querySelector('.loading-notice'),null);
   }finally{window.happyDOM.abort();}
 });
@@ -38,7 +37,7 @@ for(const status of [200,503])test(`staff request shows a spinner until the resp
     assert.ok(d.querySelector('.loading-notice .loading-spinner'));
     finishRequest({ok:status===200,status,json:()=>new Promise(resolve=>{finishBody=resolve;})});
     for(let i=0;i<100&&!finishBody;i++)await new Promise(resolve=>setTimeout(resolve,5));
-    assert.equal(d.querySelector('.loading-progress').textContent,'50%');
+    assert.equal(d.querySelectorAll('.loading-notice .loading-dot').length,8);assert.equal(d.querySelector('.loading-progress'),null);
     finishBody(status===200?{user:null}:{error:'Temporary failure'});await mounted;
     assert.equal(d.querySelector('.loading-notice'),null);
     assert.ok(d.querySelector(status===200?'.login-page':'.load-error'));

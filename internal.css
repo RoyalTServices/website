@@ -52,6 +52,14 @@ dialog{border:0;padding:0;width:660px;max-width:calc(100vw - 32px);max-height:90
 .dialog-header h2{line-height:1.4;overflow-wrap:anywhere}
 .dialog-header button{flex:none}
 .dialog-header{position:sticky;top:0;z-index:5}
+.compact-dialog{width:340px}
+.compact-dialog .dialog-header{padding:14px 18px}
+.compact-dialog .dialog-header h2{font-size:16px}
+.compact-dialog .dialog-body{padding:18px}
+.compact-dialog .dialog-body>p{font-size:13px;margin-bottom:16px}
+.compact-dialog .dialog-body>form:not(#gst-invoice-form){display:flex;flex-wrap:wrap;gap:10px;align-items:center;border:0;margin:0;padding:0}
+.compact-dialog .form-result{flex-basis:100%}
+.compact-dialog .primary,.compact-dialog .secondary{padding:9px 12px;min-height:36px;font-size:12px}
 .payment-comment{white-space:pre-wrap;overflow-wrap:anywhere;max-width:260px}
 .dialog-body>label{margin-bottom:20px}
 .dialog-body>form:not(#gst-invoice-form){display:grid;gap:20px;margin-top:24px;padding-top:24px}

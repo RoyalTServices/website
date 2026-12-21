@@ -91,10 +91,27 @@ test('Vendors tab provides Delete for every vendor, allows cancellation and refr
   try{
     d.querySelector('[data-tab=vendors]').click();await waitFor(()=>d.querySelector('[data-delete-vendor]'));
     d.querySelector('[data-delete-vendor]').click();assert.match(d.querySelector('dialog').textContent,/Existing payments will retain/);
+    assert.ok(d.querySelector('dialog').classList.contains('compact-dialog'));assert.equal(d.querySelector('#dialog-title').textContent,'Confirm delete');assert.equal(d.querySelector('dialog [type=submit]').textContent,'Confirm delete');
     d.querySelector('#cancel-delete-vendor').click();assert.ok(d.querySelector('[data-delete-vendor]'));assert.equal(calls.filter(c=>c.options.method==='PATCH').length,0);
     d.querySelector('[data-delete-vendor]').click();d.querySelector('dialog form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
     await waitFor(()=>d.querySelector('#staff-content').textContent.includes('No vendors yet'));
     const patch=calls.find(c=>c.options.method==='PATCH');assert.equal(patch.path,'/api/internal/vendors/'+id);assert.equal(JSON.parse(patch.options.body).action,'delete');
+  }finally{close();}
+});
+
+test('dialogs close on backdrop clicks while inside clicks and drags ending outside keep them open',async()=>{
+  const {window,calls,close}=await mount('staff');const d=window.document;
+  try{
+    d.querySelector('#add').click();const dialog=d.querySelector('dialog');
+    dialog.getBoundingClientRect=()=>({left:100,top:100,right:500,bottom:500});
+    const press=(target,x,y)=>target.dispatchEvent(new window.PointerEvent('pointerdown',{bubbles:true,clientX:x,clientY:y}));
+    const click=(target,x,y)=>target.dispatchEvent(new window.MouseEvent('click',{bubbles:true,clientX:x,clientY:y}));
+    press(dialog,120,120);click(dialog,120,120);assert.equal(dialog.open,true);
+    press(dialog.querySelector('.dialog-body'),150,150);click(dialog,50,50);assert.equal(dialog.open,true);
+    press(dialog,50,50);click(dialog,50,50);assert.equal(dialog.open,false);
+    d.querySelector('#add').click();assert.equal(dialog.open,true);assert.equal(dialog.classList.contains('compact-dialog'),false);
+    press(dialog,50,50);click(dialog,50,50);assert.equal(dialog.open,false);
+    assert.equal(calls.some(c=>c.options.method==='POST'),false);
   }finally{close();}
 });
 

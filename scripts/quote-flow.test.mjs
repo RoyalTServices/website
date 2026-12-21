@@ -35,14 +35,14 @@ test('quote uses one country input, animates pending requests and narrows Self f
   document.body.innerHTML='<div id="app"></div>';
   try{
     await import('../app.js?quote-flow-test');
-    assert.ok(document.querySelector('.courier-van'));
+    assert.equal(document.querySelectorAll('.loading-spinner').length,1);assert.equal(document.querySelector('.courier-van'),null);
     assert.equal(document.querySelector('#country-search'),null);
     complete();await new Promise(resolve=>setTimeout(resolve,40));
     const country=document.querySelector('#country');country.value='United Kingdom';country.dispatchEvent(new window.Event('input'));
     const city=document.querySelector('#destination-city');city.value='Glasgow';city.dispatchEvent(new window.Event('change'));
     document.querySelector('#weight').value='2';
     document.querySelector('#quote-form').dispatchEvent(new window.Event('submit',{cancelable:true}));
-    assert.ok(document.querySelector('.courier-van'));
+    assert.equal(document.querySelectorAll('.loading-spinner').length,1);assert.equal(document.querySelector('.courier-van'),null);
     await new Promise(resolve=>setTimeout(resolve,40));
     assert.equal(document.querySelectorAll('.rate-option').length,3);
     assert.match(document.querySelector('#quote-result').textContent,/Glasgow/);

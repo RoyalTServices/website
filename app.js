@@ -1,4 +1,4 @@
-import {beginLoading,loadingMarkup} from './loading.js';
+import {beginLoading} from './loading.js';
 import { config } from './site-config.js';
 import {bindCountryCombobox} from './country-combobox.js';
 import {destinationChoices,selfOptions} from './quote-options.js';
@@ -79,7 +79,7 @@ const money = n => new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR
 async function initQuote() {
   const form=$('#quote-form'),select=$('#country'),result=$('#quote-result'),error=$('#quote-error'),submit=$('#quote-submit');
   const initialResult=result.innerHTML;
-  const loading=()=>{result.setAttribute('aria-busy','true');result.innerHTML='<div class="quote-loading" role="status">'+loadingMarkup()+'<div class="courier-road" aria-hidden="true"><svg class="courier-van" viewBox="0 0 120 70"><path d="M5 12h66v37H5zM71 27h22l19 18v12H71z"/><path d="M78 32h12l13 13H78z" class="van-window"/><circle cx="27" cy="57" r="10"/><circle cx="91" cy="57" r="10"/><path d="M24 22h24v18H24z" class="van-parcel"/></svg><span></span></div><h2>Finding your delivery options</h2><p>Checking the latest courier rates for your shipment…</p></div>';};
+  const loading=()=>{result.setAttribute('aria-busy','true');result.replaceChildren();};
   loading();
   let destinationData;
   const city=$('#destination-city'),details=$('#destination-details');
@@ -167,7 +167,7 @@ function trackingHelp(id,failed=false,detail=''){
 }
 function initTracking() {
   const form=$('#tracking-form'),field=$('#tracking-id'),result=$('#tracking-result');field.value=new URLSearchParams(location.search).get('id')||'';
-  form.addEventListener('submit',async e=>{e.preventDefault();const id=field.value.trim();if(!id){$('#tracking-error').textContent='Enter your tracking ID.';return;}const submit=$('button',form);submit.disabled=true;$('#tracking-error').textContent='';result.innerHTML=loadingMarkup('Loading shipment updates…')+'<div class="tracking-skeleton" aria-label="Loading shipment updates"><div></div><div></div><div></div></div>';const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);
+  form.addEventListener('submit',async e=>{e.preventDefault();const id=field.value.trim();if(!id){$('#tracking-error').textContent='Enter your tracking ID.';return;}const submit=$('button',form);submit.disabled=true;$('#tracking-error').textContent='';result.replaceChildren();const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);
     try{const data=await loadTracking(id,controller.signal);if(!result.isConnected)return;
       if(data.unavailable||data.notFound)result.innerHTML=trackingHelp(id);
       else result.innerHTML=`<span class="tiny">${esc(id)}</span><h2>${esc(data.status)}</h2>${data.partner?`<p>Courier: ${esc(data.partner)}</p>`:''}${data.location?`<p>Latest location: ${esc(data.location)}</p>`:''}${data.lastUpdate?`<p>Last tracking update: ${esc(data.lastUpdate)}</p>`:'<p>Awaiting the first tracking update.</p>'}${data.partner==='DHL'?'<p>Delivered by Deutsche Post DHL Group</p>':''}${data.estimatedDelivery?`<p>Expected delivery: ${esc(data.estimatedDelivery)}</p>`:''}<ol class="tracking-timeline">${data.events.map(event=>`<li><span class="status-dot"></span><div><strong>${esc(event.status)}</strong><p>${esc(event.location)}</p><time>${esc(event.timestamp)}</time></div></li>`).join('')}</ol>${data.events.length?'':'<p>No shipment events are available yet.</p>'}`;

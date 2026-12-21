@@ -1,7 +1,5 @@
 const documents=new WeakMap();
 const dots=Array.from({length:8},(_,index)=>`<span class="loading-dot" style="--loading-dot:${index}"></span>`).join('');
-const escape=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-export const loadingMarkup=(label='Loading…')=>`<span class="loading-inline" role="status"><span class="loading-spinner" aria-hidden="true">${dots}</span><span>${escape(label)}</span></span>`;
 
 // One notification per document; overlapping requests keep it visible until all finish.
 export function beginLoading(label='Loading…',owner=globalThis.document) {

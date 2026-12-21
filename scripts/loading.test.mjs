@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Window} from 'happy-dom';
-import {beginLoading,loadingMarkup} from '../loading.js';
+import {beginLoading} from '../loading.js';
 
 test('overlapping operations share a spinner and keep it until every operation finishes',()=>{
   const window=new Window(),d=window.document;
@@ -21,8 +21,22 @@ test('dialog loading notices stay inside the active modal and recover after its 
     const first=beginLoading('Saving…',d);assert.ok(d.querySelector('dialog .loading-notice'));
     d.querySelector('dialog').innerHTML='<header>Updated payment</header>';
     const second=beginLoading('Loading…',d);first();assert.ok(d.querySelector('dialog .loading-notice'));second();assert.equal(d.querySelector('.loading-notice'),null);
-    assert.match(loadingMarkup('<script>'),/&lt;script&gt;/);
+
   }finally{window.happyDOM.abort();}
+});
+
+test('staff dashboard shows exactly one centered loader while data is pending',async()=>{
+  const window=new Window({url:'http://localhost/internal'}),d=window.document;
+  const keys=['document','window','history','location','fetch','FormData'],previous=Object.fromEntries(keys.map(k=>[k,globalThis[k]]));
+  d.body.innerHTML='<div id="internal-app"></div>';let complete;
+  Object.assign(globalThis,{document:d,window,history:window.history,location:window.location,FormData:window.FormData,fetch:async url=>String(url).endsWith('/session')?Response.json({user:{email:'staff@example.com',role:'staff'}}):new Promise(resolve=>{complete=resolve;})});
+  try{
+    const mounted=import('../internal.js?single-loader='+Math.random());
+    for(let i=0;i<100&&!complete;i++)await new Promise(resolve=>setTimeout(resolve,5));
+    assert.equal(d.querySelectorAll('.loading-spinner').length,1);assert.ok(d.querySelector('.loading-notice .loading-spinner'));assert.equal(d.querySelector('#staff-content .loading-spinner'),null);
+    complete(Response.json({counts:{shipments:0,pending:0,inTransit:0,delivered:0,exceptions:0},recent:[]}));await mounted;
+    assert.equal(d.querySelectorAll('.loading-spinner').length,0);
+  }finally{Object.assign(globalThis,previous);window.happyDOM.abort();}
 });
 
 for(const status of [200,503])test(`staff request shows a spinner until the response finishes and clears it for HTTP ${status}`,async()=>{

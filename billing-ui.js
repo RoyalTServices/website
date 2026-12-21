@@ -1,4 +1,4 @@
-import {loadingMarkup} from './loading.js';
+import {beginLoading} from './loading.js';
 import {gstStates,invoiceCalculation,businessDetails} from './invoice-math.js';
 import {invoiceHtml} from './invoice-print.js';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -22,7 +22,7 @@ export async function businessSettingsPage(target,{api,user,isCurrent=()=>true})
 export function showInvoice(invoice,{modal}){
   const el=modal('GST invoice · '+invoice.invoice_number,`<p class="invoice-help">This issued invoice is saved permanently. Printing again uses the same number and original details. Changes to the booking do not change this bill.</p><div class="record-actions invoice-print-actions"><button id="print-gst-invoice" class="primary" disabled>Print / Save as PDF</button></div><div class="invoice-frame-wrap"><iframe id="invoice-preview" class="invoice-frame" title="Printable GST invoice" sandbox="allow-same-origin allow-modals"></iframe></div><p class="invoice-status" role="status"></p>`);
   el.classList.add('invoice-dialog');const frame=el.querySelector('iframe'),button=el.querySelector('#print-gst-invoice');
-  const loadingStatus=el.querySelector('.invoice-status');loadingStatus.innerHTML=loadingMarkup('Loading invoice…');frame.addEventListener('load',()=>{button.disabled=false;loadingStatus.textContent='';});frame.srcdoc=invoiceHtml(invoice);
+  const finishLoading=beginLoading('Loading invoice…');const finish=()=>{finishLoading();el.removeEventListener('close',finish);};el.addEventListener('close',finish,{once:true});frame.addEventListener('error',finish,{once:true});frame.addEventListener('load',()=>{button.disabled=false;finish();},{once:true});frame.srcdoc=invoiceHtml(invoice);
   button.addEventListener('click',()=>{try{frame.contentWindow.focus();frame.contentWindow.print();}catch{el.querySelector('.invoice-status').textContent='Printing could not open. Please reopen the invoice and try again.';}});
 }
 export async function bookingInvoice(record,ctx){

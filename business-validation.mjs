@@ -1,10 +1,38 @@
 import {randomBytes,randomUUID} from 'node:crypto';
+import {paymentTotal,shipmentPaymentRow} from './payment-math.js';
 export const failure=(message,status=400)=>Object.assign(Error(message),{status});
 export const clean=(value,max=3000)=>typeof value==='string'?value.trim().slice(0,max):'';
+export function vendorName(value) {
+  const name=typeof value==='string'?value.trim().replace(/\s+/g,' '):'';
+  if(!name||name.length>150)throw failure('Enter a vendor name of 1–150 characters.');
+  return name;
+}
 export const uuid=value=>/^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value||'');
 export const businessDate=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Calcutta',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 export const reference=()=>`RT-${businessDate().replaceAll('-','')}-${randomBytes(8).toString('hex').toUpperCase()}`;
 export const validDate=value=>/^\d{4}-\d{2}-\d{2}$/.test(value||'')&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
+export function paymentStatus(value) {
+  if(!['paid','pending','refunded'].includes(value))throw failure('Choose Paid, Pending or Refunded.');
+  return value;
+}
+export function paymentComment(value='') {
+  if(typeof value!=='string'||value.length>3000)throw failure('Enter a comment of up to 3,000 characters.');
+  return value.trim();
+}
+export function paymentDetails(values) {
+  // Existing receipts without a breakdown remain readable and compatible.
+  if(values.subTotal===undefined)return {amount:numeric(values.amount,'payment amount',{min:.01}),comment:paymentComment(values.comment)};
+  const totals=paymentTotal(values),service=clean(values.service,100),origin=clean(values.origin,120),destination=clean(values.destination,120);
+  if(!uuid(values.vendorId))throw failure('Select a vendor.');
+  if(!service||!origin||!destination)throw failure('Enter services, origin and destination.');
+  if(!validDate(values.bookingDate))throw failure('Choose a valid booking date.');
+  const weight=numeric(values.weight,'weight in kgs',{min:.001,max:99999});if(!weight)throw failure('Enter weight in kgs greater than zero.');
+  return {vendor_id:values.vendorId,service,booking_date:values.bookingDate,origin,destination,weight,sub_total:totals.subTotal,extra_charges:totals.extraCharges,margin:totals.margin,amount:totals.total,comment:paymentComment(values.comment)};
+}
+export function paymentChargeEdit(values,current,shipment) {
+  const row=shipmentPaymentRow(shipment,[current]);
+  return {...paymentDetails({...values,comment:values.comment??current.comment??'',service:row.service,bookingDate:row.booking_date,origin:row.origin,destination:row.destination,weight:row.weight}),status:paymentStatus(values.status??current.status)};
+}
 export function numeric(value,label,{integer=false,min=0,max=99999999}={}) {
   if(value===''||value===undefined||value===null)return null;
   const n=Number(value);if(!Number.isFinite(n)||n<min||n>max||(integer&&!Number.isInteger(n)))throw failure(`Enter a valid ${label}.`);return n;

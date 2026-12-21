@@ -1,10 +1,11 @@
 import {createHash,randomUUID,timingSafeEqual} from 'node:crypto';
 import {supabaseClients} from './supabase-client.mjs';
-import {failure,clean,uuid,reference,validDate,numeric,customer,requestPayload,publicTracking} from './business-validation.mjs';
+import {failure,clean,uuid,reference,validDate,numeric,customer,requestPayload,publicTracking,vendorName,paymentDetails,paymentChargeEdit,paymentStatus} from './business-validation.mjs';
 import {courierAdapters} from './courier-adapters.mjs';
 import {currentRates,rateStorage} from './rate-storage.mjs';
 import {billingApi} from './billing-api.mjs';
 import {notifyRequest} from './request-notification.mjs';
+import {shipmentPaymentRow} from './payment-math.js';
 
 const shipments='royalt_shipments',enquiries='royalt_enquiries',customers='royalt_customers';
 const send=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow'});res.end(JSON.stringify(data));};
@@ -34,6 +35,10 @@ export function supabaseApi({env=process.env,clients=supabaseClients,adapters=co
     if(!profile?.active)throw failure('Staff access is not enabled for this account.',403);return profile;
   }
   async function record(staff,id) {const s=await result(staff.from(shipments).select('*,royalt_customers(*),royalt_activity(*)').eq('id',id).maybeSingle());if(!s)throw failure('Shipment not found.',404);return legacyRecord(s);}
+  async function activeVendor(staff,id){
+    const vendor=await result(staff.from('royalt_vendors').select('id').eq('id',id).is('deleted_at',null).maybeSingle());
+    if(!vendor)throw failure('Select an existing vendor.');
+  }
   async function sync(service) {
     if(!await result(service.rpc('royalt_claim_sync')))return {busy:true};
     const started=Date.now(),run=await result(service.from('royalt_sync_runs').insert({}).select('id').single());let processed=0,failed=0;const errors=[];
@@ -115,6 +120,33 @@ export function supabaseApi({env=process.env,clients=supabaseClients,adapters=co
       if(pathname==='/api/internal/setup')throw failure('Staff registration is disabled. Ask an administrator for an invitation.',403);
       if(pathname==='/api/internal/logout'&&req.method==='POST'){const {error}=await staff.auth.signOut({scope:'local'});if(error)throw failure('Sign out could not be completed. Please try again.');send(res,200,{ok:true});return true;}
       const profile=await authorized(staff);
+      if(pathname==='/api/internal/vendors') {
+        if(req.method==='GET') {
+          send(res,200,{vendors:await result(staff.from('royalt_vendors').select('id,name,created_at').is('deleted_at',null).order('name'))});return true;
+        }
+        if(req.method==='POST') {
+          const values=await jsonBody(req),name=vendorName(values.name);
+          const vendor=await result(staff.from('royalt_vendors').insert({name,created_by:profile.id}).select('id,name,created_at').single());
+          send(res,201,{vendor});return true;
+        }
+        throw failure('Method not allowed.',405);
+      }
+      const removeVendor=pathname.match(/^\/api\/internal\/vendors\/([a-f0-9-]+)$/i);
+      if(removeVendor&&uuid(removeVendor[1])){
+        if(req.method!=='PATCH')throw failure('Method not allowed.',405);
+        if((await jsonBody(req)).action!=='delete')throw failure('Choose a valid vendor action.');
+        const vendor=await result(staff.from('royalt_vendors').update({deleted_at:new Date().toISOString()}).eq('id',removeVendor[1]).select('id,name').maybeSingle());
+        if(!vendor)throw failure('Vendor not found.',404);
+        send(res,200,{ok:true});return true;
+      }
+      if(pathname==='/api/internal/payments') {
+        if(req.method!=='GET')throw failure('Method not allowed.',405);
+        const page=Math.max(0,Math.min(10000,Number(url.searchParams.get('page'))||0));
+        let query=staff.from(shipments).select('id,reference,service,created_at,origin,destination,weight,selling_price,royalt_customers(name),royalt_payments(*,royalt_vendors(name))',{count:'exact'}).order('created_at',{ascending:false}).order('id');
+        const {data,count,error}=await query.range(page*50,page*50+49);
+        if(error)throw failure('Payments could not be read. Please try again.',503);
+        send(res,200,{payments:data.map(shipment=>shipmentPaymentRow(shipment,shipment.royalt_payments)),total:count});return true;
+      }
       if(pathname==='/api/internal/business-settings'||pathname.startsWith('/api/internal/invoices')||/^\/api\/internal\/records\/[a-f0-9-]+\/invoice$/i.test(pathname)){
         const data=await billingApi(service,profile,req,pathname,url,jsonBody);if(data===null)throw failure('Billing endpoint not found.',404);send(res,200,data);return true;
       }
@@ -151,6 +183,19 @@ export function supabaseApi({env=process.env,clients=supabaseClients,adapters=co
         const ref=await result(service.rpc('royalt_submit_request',{p_customer:values.customer,p_payload:values.payload,p_reference:reference(),p_key:values.key}));
         const s=await result(staff.from(shipments).select('id').eq('reference',ref).single());send(res,201,{record:await record(staff,s.id)});return true;
       }
+      const paymentEdit=pathname.match(/^\/api\/internal\/records\/([a-f0-9-]+)\/payments\/([a-f0-9-]+)$/i);
+      if(paymentEdit&&uuid(paymentEdit[1])&&uuid(paymentEdit[2])){
+        if(req.method!=='PATCH')throw failure('Method not allowed.',405);
+        const shipment=await record(staff,paymentEdit[1]);
+        const current=await result(staff.from('royalt_payments').select('*').eq('id',paymentEdit[2]).eq('shipment_id',shipment.id).maybeSingle());
+        if(!current)throw failure('Payment not found.',404);
+        const v=await jsonBody(req);if(v.updatedAt!==current.updated_at)throw failure('This payment changed. Reopen it before saving.',409);
+        const patch=paymentChargeEdit(v,current,shipment);
+        if(patch.vendor_id!==current.vendor_id)await activeVendor(staff,patch.vendor_id);
+        const payment=await result(staff.from('royalt_payments').update({...patch,updated_at:new Date().toISOString()}).eq('id',current.id).eq('shipment_id',shipment.id).eq('updated_at',current.updated_at).select('*').maybeSingle());
+        if(!payment)throw failure('This payment changed. Reopen it before saving.',409);
+        send(res,200,{payment});return true;
+      }
       const match=pathname.match(/^\/api\/internal\/records\/([a-f0-9-]+)(?:\/(events|payments|documents))?$/i);
       if(match&&uuid(match[1])) {
         const id=match[1],section=match[2];await record(staff,id);
@@ -181,8 +226,8 @@ export function supabaseApi({env=process.env,clients=supabaseClients,adapters=co
           if(req.method==='POST'){const v=await jsonBody(req);if(!validDate(clean(v.timestamp,30).slice(0,10))||!Number.isFinite(Date.parse(v.timestamp)))throw failure('Enter a valid event timestamp.');if(!['pending','in_transit','delivered','exception','cancelled','unknown'].includes(v.status))throw failure('Choose a tracking status.');await result(staff.from('royalt_tracking_events').upsert({shipment_id:id,event_key:uuid(v.requestKey)?v.requestKey:randomUUID(),status:v.status,description:clean(v.description,500),location:clean(v.location,150),event_at:new Date(v.timestamp).toISOString()},{onConflict:'shipment_id,event_key',ignoreDuplicates:true}));await result(staff.from(shipments).update({tracking_status:v.status,last_tracking_sync:new Date().toISOString(),...(v.status==='delivered'?{booking_status:'completed',delivered_at:new Date(v.timestamp).toISOString()}:v.status==='cancelled'?{booking_status:'cancelled'}:{})}).eq('id',id));send(res,201,{ok:true});return true;}
         }
         if(section==='payments') {
-          if(req.method==='GET'){send(res,200,{payments:await result(staff.from('royalt_payments').select('*').eq('shipment_id',id).order('paid_at',{ascending:false}))});return true;}
-          if(req.method==='POST'){const v=await jsonBody(req),amount=numeric(v.amount,'payment amount',{min:.01});if(!amount||!clean(v.method,50))throw failure('Enter the amount and payment method.');await result(staff.from('royalt_payments').insert({shipment_id:id,amount,currency:'INR',method:clean(v.method,50),transaction_reference:clean(v.transactionReference,150),status:['paid','pending','refunded'].includes(v.status)?v.status:'paid',created_by:profile.id,idempotency_key:uuid(v.requestKey)?v.requestKey:randomUUID()}));send(res,201,{ok:true});return true;}
+          if(req.method==='GET'){send(res,200,{payments:await result(staff.from('royalt_payments').select('*,royalt_vendors(name)').eq('shipment_id',id).order('paid_at',{ascending:false}))});return true;}
+          if(req.method==='POST'){const v=await jsonBody(req),details=paymentDetails(v);if(!details.amount||!clean(v.method,50))throw failure('Enter the amount and payment method.');if(details.vendor_id)await activeVendor(staff,details.vendor_id);await result(staff.from('royalt_payments').insert({shipment_id:id,...details,currency:'INR',method:clean(v.method,50),transaction_reference:clean(v.transactionReference,150),status:paymentStatus(v.status??'paid'),created_by:profile.id,idempotency_key:uuid(v.requestKey)?v.requestKey:randomUUID()}));send(res,201,{ok:true});return true;}
         }
         if(section==='documents') {
           if(req.method==='GET'){const docs=await result(staff.from('royalt_documents').select('*').eq('shipment_id',id).order('created_at',{ascending:false}));const documents=[];for(const d of docs){const signed=await result(staff.storage.from('royalt-documents').createSignedUrl(d.object_path,60,{download:d.file_name}));documents.push({...d,url:signed.signedUrl});}send(res,200,{documents});return true;}

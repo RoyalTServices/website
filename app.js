@@ -1,3 +1,4 @@
+import {beginLoading,loadingMarkup} from './loading.js';
 import { config } from './site-config.js';
 import {bindCountryCombobox} from './country-combobox.js';
 import {destinationChoices,selfOptions} from './quote-options.js';
@@ -14,10 +15,12 @@ const getRates = () => {
   return rateRequest;
 };
 const fetchRates = async () => {
+  const finish=beginLoading('Loading courier rates…');try{
   // Refresh published prices for each quote; a failed backend must not silently serve old prices.
   const response=await fetch('/api/rates',{cache:'no-store',signal:AbortSignal.timeout(20000)});
-  if(response.ok)return response.json();
+  finish.progress(50);if(response.ok){const data=await response.json();finish.progress(100);return data;}
   throw Error('Current rates could not be loaded. Please refresh or request a quote.');
+  }finally{finish();}
 };
 async function render() {
 
@@ -76,7 +79,7 @@ const money = n => new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR
 async function initQuote() {
   const form=$('#quote-form'),select=$('#country'),result=$('#quote-result'),error=$('#quote-error'),submit=$('#quote-submit');
   const initialResult=result.innerHTML;
-  const loading=()=>{result.setAttribute('aria-busy','true');result.innerHTML='<div class="quote-loading" role="status"><div class="courier-road" aria-hidden="true"><svg class="courier-van" viewBox="0 0 120 70"><path d="M5 12h66v37H5zM71 27h22l19 18v12H71z"/><path d="M78 32h12l13 13H78z" class="van-window"/><circle cx="27" cy="57" r="10"/><circle cx="91" cy="57" r="10"/><path d="M24 22h24v18H24z" class="van-parcel"/></svg><span></span></div><h2>Finding your delivery options</h2><p>Checking the latest courier rates for your shipment…</p></div>';};
+  const loading=()=>{result.setAttribute('aria-busy','true');result.innerHTML='<div class="quote-loading" role="status">'+loadingMarkup()+'<div class="courier-road" aria-hidden="true"><svg class="courier-van" viewBox="0 0 120 70"><path d="M5 12h66v37H5zM71 27h22l19 18v12H71z"/><path d="M78 32h12l13 13H78z" class="van-window"/><circle cx="27" cy="57" r="10"/><circle cx="91" cy="57" r="10"/><path d="M24 22h24v18H24z" class="van-parcel"/></svg><span></span></div><h2>Finding your delivery options</h2><p>Checking the latest courier rates for your shipment…</p></div>';};
   loading();
   let destinationData;
   const city=$('#destination-city'),details=$('#destination-details');
@@ -146,14 +149,16 @@ async function initQuote() {
   }
 }
 async function loadTracking(id,signal) {
+  const finish=beginLoading('Loading shipment updates…');try{
   if(!config.trackingEndpoint)return {unavailable:true};
   const url=new URL(config.trackingEndpoint,location.origin);url.searchParams.set('id',id);
   const response=await fetch(url,{signal});
-  if(response.status===404)return {notFound:true};
+  finish.progress(50);if(response.status===404)return {notFound:true};
   if(!response.ok)throw Error('Tracking could not be loaded. Please try again shortly.');
-  let data;try{data=await response.json();}catch{throw Error('Shipment updates could not be read. Please contact us for the status.');}
+  let data;try{data=await response.json();finish.progress(100);}catch{throw Error('Shipment updates could not be read. Please contact us for the status.');}
   if(!data||typeof data.status!=='string'||!Array.isArray(data.events)||data.events.some(event=>!event||typeof event.status!=='string'||typeof event.timestamp!=='string'))throw Error('The tracking service returned an unexpected response. Please contact us.');
   return data;
+  }finally{finish();}
 }
 function trackingHelp(id,failed=false,detail=''){
   const phone=String(config.phone||'').replace(/\D/g,''),whatsapp=String(config.whatsapp||'').replace(/\D/g,'');
@@ -162,7 +167,7 @@ function trackingHelp(id,failed=false,detail=''){
 }
 function initTracking() {
   const form=$('#tracking-form'),field=$('#tracking-id'),result=$('#tracking-result');field.value=new URLSearchParams(location.search).get('id')||'';
-  form.addEventListener('submit',async e=>{e.preventDefault();const id=field.value.trim();if(!id){$('#tracking-error').textContent='Enter your tracking ID.';return;}const submit=$('button',form);submit.disabled=true;$('#tracking-error').textContent='';result.innerHTML='<div class="tracking-skeleton" aria-label="Loading shipment updates"><div></div><div></div><div></div></div>';const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);
+  form.addEventListener('submit',async e=>{e.preventDefault();const id=field.value.trim();if(!id){$('#tracking-error').textContent='Enter your tracking ID.';return;}const submit=$('button',form);submit.disabled=true;$('#tracking-error').textContent='';result.innerHTML=loadingMarkup('Loading shipment updates…')+'<div class="tracking-skeleton" aria-label="Loading shipment updates"><div></div><div></div><div></div></div>';const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),15000);
     try{const data=await loadTracking(id,controller.signal);if(!result.isConnected)return;
       if(data.unavailable||data.notFound)result.innerHTML=trackingHelp(id);
       else result.innerHTML=`<span class="tiny">${esc(id)}</span><h2>${esc(data.status)}</h2>${data.partner?`<p>Courier: ${esc(data.partner)}</p>`:''}${data.location?`<p>Latest location: ${esc(data.location)}</p>`:''}${data.lastUpdate?`<p>Last tracking update: ${esc(data.lastUpdate)}</p>`:'<p>Awaiting the first tracking update.</p>'}${data.partner==='DHL'?'<p>Delivered by Deutsche Post DHL Group</p>':''}${data.estimatedDelivery?`<p>Expected delivery: ${esc(data.estimatedDelivery)}</p>`:''}<ol class="tracking-timeline">${data.events.map(event=>`<li><span class="status-dot"></span><div><strong>${esc(event.status)}</strong><p>${esc(event.location)}</p><time>${esc(event.timestamp)}</time></div></li>`).join('')}</ol>${data.events.length?'':'<p>No shipment events are available yet.</p>'}`;
@@ -197,10 +202,10 @@ function initRequest(path) {
   const trap=document.createElement('input');trap.name='website';trap.tabIndex=-1;trap.autocomplete='off';trap.setAttribute('aria-hidden','true');trap.className='form-trap';form.append(trap);
   let requestKey=crypto.randomUUID();
   form.addEventListener('submit',async e=>{e.preventDefault();const values=Object.fromEntries(new FormData(form));const result=$('#request-result');if(path==='/pickup'&&values.date<form.date.min){result.innerHTML='<p class="form-error" role="alert">Choose today or a future pickup date.</p>';return;}
-    const submit=$('button[type="submit"]',form);submit.disabled=true;
-    try{if(config.requestEndpoint){const response=await fetch(config.requestEndpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...values,type:path==='/pickup'?'pickup':values.intent==='booking'?'booking':values.fromPin||values.weight||values.service==='Spot-rate enquiry'?'quotation':'enquiry',requestKey}),signal:AbortSignal.timeout(15000)});let receipt;try{receipt=await response.json();}catch{throw Error('The service returned an unreadable response. Your details are still here; please try again.');}if(!response.ok)throw Error(receipt?.error||'The request could not be sent. Your details are still in the form. Please try again.');if(!receipt||typeof receipt.reference!=='string')throw Error('Your request could not be confirmed. Please contact us before submitting again.');result.innerHTML=`<div class="request-success"><strong>Request received.</strong>${receipt.notification&&receipt.notification!=='sent'?'<p>Your request is saved, but the email notification could not be sent. Please email <a href="mailto:info@royaltservices.in">info@royaltservices.in</a> with your reference.</p>':''}${receipt.reference?`<p>Your reference: ${esc(receipt.reference)}</p>`:''}<p>Our team will review it. Collection and shipment acceptance still require confirmation.</p></div>`;form.reset();requestKey=crypto.randomUUID();}
+    const submit=$('button[type="submit"]',form);submit.disabled=true;const finish=beginLoading('Sending…');
+    try{if(config.requestEndpoint){const response=await fetch(config.requestEndpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...values,type:path==='/pickup'?'pickup':values.intent==='booking'?'booking':values.fromPin||values.weight||values.service==='Spot-rate enquiry'?'quotation':'enquiry',requestKey}),signal:AbortSignal.timeout(15000)});finish.progress(50);let receipt;try{receipt=await response.json();finish.progress(100);}catch{throw Error('The service returned an unreadable response. Your details are still here; please try again.');}if(!response.ok)throw Error(receipt?.error||'The request could not be sent. Your details are still in the form. Please try again.');if(!receipt||typeof receipt.reference!=='string')throw Error('Your request could not be confirmed. Please contact us before submitting again.');result.innerHTML=`<div class="request-success"><strong>Request received.</strong>${receipt.notification&&receipt.notification!=='sent'?'<p>Your request is saved, but the email notification could not be sent. Please email <a href="mailto:info@royaltservices.in">info@royaltservices.in</a> with your reference.</p>':''}${receipt.reference?`<p>Your reference: ${esc(receipt.reference)}</p>`:''}<p>Our team will review it. Collection and shipment acceptance still require confirmation.</p></div>`;form.reset();requestKey=crypto.randomUUID();}
       else{result.innerHTML='<div class="request-success"><strong>Your request is prepared.</strong><p>It has not been sent. Download a copy to share once contact details are available.</p><button type="button" class="text-link" id="download-request">Download your request ↓</button></div>';$('#download-request').addEventListener('click',()=>{const text=['ROYAL T COURIER — '+(path==='/pickup'?'PICKUP REQUEST':'ENQUIRY'),'Prepared locally; not submitted.','',...Object.entries(values).filter(([k])=>k!=='consent').map(([k,v])=>`${k.toUpperCase()}: ${v}`)].join('\n');const url=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='royal-t-request.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});}
-    }catch(error){result.innerHTML=`<p class="form-error" role="alert">${esc(error.name==='TimeoutError'?'The request timed out. Your details are still here. Please contact us before submitting again.':error instanceof TypeError?'Unable to connect. Check your connection and try again.':error.message)}</p>`;}finally{submit.disabled=false;}
+    }catch(error){result.innerHTML=`<p class="form-error" role="alert">${esc(error.name==='TimeoutError'?'The request timed out. Your details are still here. Please contact us before submitting again.':error instanceof TypeError?'Unable to connect. Check your connection and try again.':error.message)}</p>`;}finally{finish();submit.disabled=false;}
   });
 }
 render();

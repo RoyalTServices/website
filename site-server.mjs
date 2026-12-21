@@ -32,7 +32,7 @@ export function createSiteServer(root,{siteUrl = process.env.SITE_URL || config.
       }
       if (pathname === '/internal') {const html = await fs.readFile(path.join(root,'internal.html'));await send(req,res,200,html,types['.html'],{'X-Robots-Tag':'noindex, nofollow'});return;}
       const relative = pathname.replace(/^\/+/, '');
-      const staticFile = /^[a-zA-Z0-9_-]+\.js$/.test(relative) || ['styles.css','internal.css'].includes(relative) || relative.startsWith('assets/') || relative === 'data/rates.json';
+      const staticFile = /^[a-zA-Z0-9_-]+\.js$/.test(relative) || ['styles.css','internal.css','loading.css'].includes(relative) || relative.startsWith('assets/') || relative === 'data/rates.json';
       if (staticFile) {
         const absolute = path.resolve(root,relative);
         if (!absolute.startsWith(root+path.sep)) {await send(req,res,403,'Forbidden','text/plain',{'X-Robots-Tag':'noindex'});return;}

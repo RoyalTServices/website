@@ -20,6 +20,47 @@ async function database() {
   await db.exec(migration);await db.exec(await fs.readFile(new URL('../supabase/migrations/20261013203918_backend_security.sql',import.meta.url),'utf8'));await db.exec(await fs.readFile(new URL('../supabase/migrations/20261016142434_rate_lists.sql',import.meta.url),'utf8'));await db.exec(await fs.readFile(new URL('../supabase/migrations/20261017065608_billing.sql',import.meta.url),'utf8'));return db;
 }
 
+test('vendor/payment migrations enforce staff access, unique vendors and calculated payment totals',async()=>{
+  const db=await database();try{
+    await db.exec(await fs.readFile(new URL('../supabase/migrations/20261222000000_vendors.sql',import.meta.url),'utf8'));
+    await db.exec(await fs.readFile(new URL('../supabase/migrations/20261222000001_payment_details.sql',import.meta.url),'utf8'));
+    await db.exec(await fs.readFile(new URL('../supabase/migrations/20261222000002_payment_edits.sql',import.meta.url),'utf8'));
+    await db.exec(await fs.readFile(new URL('../supabase/migrations/20261222000003_payment_comments.sql',import.meta.url),'utf8'));
+    await db.exec(await fs.readFile(new URL('../supabase/migrations/20261222000004_vendor_deletion.sql',import.meta.url),'utf8'));
+    const staff='33333333-3333-4333-8333-333333333333';
+    await db.query('insert into auth.users(id) values($1)',[staff]);
+    await db.query("insert into public.royalt_staff_profiles(id,email,role) values($1,'vendor-staff@example.com','staff')",[staff]);
+    const session='55555555-5555-4555-8555-555555555555';
+    await db.query('insert into auth.sessions(id,user_id) values($1,$2)',[session,staff]);
+    await db.query("select set_config('request.jwt',$1,false)",[JSON.stringify({session_id:session})]);
+    await db.exec(`set role authenticated;select set_config('request.uid','${staff}',false);`);
+    await db.query('insert into public.royalt_vendors(name,created_by) values($1,$2)',['DHL Express',staff]);
+    assert.equal((await db.query('select name from public.royalt_vendors')).rows[0].name,'DHL Express');
+    await assert.rejects(db.query('insert into public.royalt_vendors(name,created_by) values($1,$2)',[' dhl  express ',staff]),/unique/i);
+    await assert.rejects(db.query('insert into public.royalt_vendors(name,created_by) values($1,$2)',['UPS','44444444-4444-4444-8444-444444444444']),/row-level security/i);
+    const vendor=(await db.query('select id from public.royalt_vendors')).rows[0].id;
+    const customer=(await db.query("insert into public.royalt_customers(name) values('Payment customer') returning id")).rows[0].id;
+    const shipment=(await db.query("insert into public.royalt_shipments(reference,customer_id) values('RT-PAYMENT-TEST',$1) returning id",[customer])).rows[0].id;
+    const paymentSql="insert into public.royalt_payments(shipment_id,vendor_id,service,booking_date,origin,destination,weight,sub_total,extra_charges,margin,amount,method) values($1,$2,'Express','2026-12-22','Hyderabad','London',2.5,100.10,0.20,5.70,$3,'UPI')";
+    await db.query(paymentSql,[shipment,vendor,106]);
+    const revised=await db.query('update public.royalt_payments set sub_total=120,extra_charges=5,margin=10,amount=135,updated_at=now() where shipment_id=$1 returning amount,updated_at',[shipment]);
+    assert.equal(Number(revised.rows[0].amount),135);assert.ok(revised.rows[0].updated_at);
+    await db.query("update public.royalt_payments set status='pending',comment='Payment note' where shipment_id=$1",[shipment]);
+    assert.equal((await db.query('select comment from public.royalt_payments where shipment_id=$1',[shipment])).rows[0].comment,'Payment note');
+    await assert.rejects(db.query('update public.royalt_payments set comment=$1 where shipment_id=$2',['x'.repeat(3001),shipment]),/check constraint/i);
+    await assert.rejects(db.query('update public.royalt_payments set amount=999 where shipment_id=$1',[shipment]),/check constraint/i);
+    await assert.rejects(db.query(paymentSql,[shipment,vendor,999]),/check constraint/i);
+    await db.query("insert into public.royalt_payments(shipment_id,amount,method) values($1,25,'Cash')",[shipment]);
+    await db.query('update public.royalt_vendors set deleted_at=now() where id=$1',[vendor]);
+    assert.equal((await db.query('select count(*) as total from public.royalt_payments where vendor_id=$1',[vendor])).rows[0].total,1);
+    await db.query('insert into public.royalt_vendors(name,created_by) values($1,$2)',['DHL Express',staff]);
+    await db.exec("select set_config('request.uid','',false)");
+    assert.equal((await db.query('select * from public.royalt_vendors')).rows.length,0);
+    await assert.rejects(db.query("insert into public.royalt_vendors(name) values('Forbidden')"),/row-level security/i);
+    await db.exec('reset role;set role anon');await assert.rejects(db.query('select * from public.royalt_vendors'),/permission denied/i);
+  }finally{await db.close();}
+});
+
 test('invoice issue uses confirmed bookings, immutable snapshots, one number per booking and private tables',async()=>{
   const db=await database();try{
     const staff='33333333-3333-4333-8333-333333333333';

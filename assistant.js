@@ -1,3 +1,4 @@
+import {beginLoading} from './loading.js';
 import {whatsappUrl} from './whatsapp.js';
 import {config} from './site-config.js';
 import {knowledge, AssistantSession} from './assistant-knowledge.js';
@@ -124,11 +125,11 @@ export function mountAssistant() {
       const values = Object.fromEntries(new FormData(form));
       if (!values.message.trim() || !values.name.trim()) { result.textContent = 'Enter your name and a description of the issue.'; return; }
       const payload = {type:'assistant_issue',requestKey:issueRequestKey, ...values, consent:true, unsuccessfulAttempts:session.failures, transcript:session.transcript.map(item => ({...item}))};
-      submit.disabled = true; result.textContent = connected ? 'Sending your issue…' : '';
+      submit.disabled = true; const finishLoading=beginLoading('Sending your issue…'); result.textContent = connected ? 'Sending your issue…' : '';
       try {
         if (connected) {
           const response = await fetch(config.assistantIssueEndpoint, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload), signal:AbortSignal.timeout(15000)});
-          if (!response.ok) throw Error('Your issue could not be sent. Your details are still here. Please try again.');
+          finishLoading.progress(50);if (!response.ok) throw Error('Your issue could not be sent. Your details are still here. Please try again.');
           result.textContent = 'Issue received by the support service. The team will review it and reply using your email.';
           session.stage = 'submitted';
           form.querySelectorAll('input, textarea').forEach(field => field.disabled = true);
@@ -141,7 +142,7 @@ export function mountAssistant() {
           });
         }
       } catch (error) { result.textContent = error.name === 'TimeoutError' ? 'The support service timed out. Your details are still here; please try again.' : error.message; }
-      finally { submit.disabled = session.stage === 'submitted'; saveConversation(); }
+      finally { finishLoading(); submit.disabled = session.stage === 'submitted'; saveConversation(); }
     });
   }
   function toggle(open, returnFocus = true) { panel.hidden = !open; launch.setAttribute('aria-expanded', String(open)); if (open) (find('#assistant-query') || find('#assistant-name') || find('.assistant-restart')).focus(); else { saveConversation(); if (returnFocus) launch.focus(); } }

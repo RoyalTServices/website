@@ -3,21 +3,23 @@ import assert from 'node:assert/strict';
 import {Window} from 'happy-dom';
 import {seller as billingSeller} from './fixtures/billing.mjs';
 const id='11111111-1111-4111-8111-111111111111';
-const record={id,reference:'RT-20261014-1234567890ABCDEF',status:'new',trackingStatus:'pending',name:'Test customer',email:'test@example.com',phone:'9000000000',weight:2,dimensions:{length:10,width:10,height:10},receiver:{},sender:{},shippingCost:60,sellingPrice:100,history:[],updatedAt:'2026-10-14T00:00:00Z'};
+const record={id,reference:'RT-20261014-1234567890ABCDEF',status:'new',trackingStatus:'pending',name:'Test customer',email:'test@example.com',phone:'9000000000',weight:2,perKg:500,totalValue:1000,receiptStatus:'pending',origin:'India',destination:'London',service:'International courier',dimensions:{length:10,width:10,height:10},receiver:{},sender:{},shippingCost:60,sellingPrice:100,history:[],updatedAt:'2026-10-14T00:00:00Z'};
 async function waitFor(condition){for(let i=0;i<100;i++){if(condition())return;await new Promise(r=>setTimeout(r,5));}throw Error('UI update did not complete.');}
 async function mount(role,{confirmed=false,enquiry=null,initialVendors=[],noPayments=false,initialPayments=null}={}) {
   const window=new Window({url:'https://royalt.test/internal'}),previous={document:globalThis.document,window:globalThis.window,history:globalThis.history,location:globalThis.location,fetch:globalThis.fetch,FormData:globalThis.FormData};
   window.document.body.innerHTML='<div id="internal-app"></div>';Object.assign(globalThis,{document:window.document,window,history:window.history,location:window.location,FormData:window.FormData});const calls=[];
   const vendors=[...initialVendors];
-  globalThis.fetch=async(url,options={})=>{const path=new URL(url,'https://royalt.test').pathname;calls.push({path,options});let data={};
+  globalThis.fetch=async(url,options={})=>{const path=new URL(url,'https://royalt.test').pathname;calls.push({path,url:String(url),options});let data={};
     if(path.endsWith('/session'))data={user:role?{id,email:'staff@example.com',role}:null};
     else if(path.endsWith('/invite'))data={inviteUrl:'https://royalt.test/internal?token_hash=private-example&type=invite'};
     else if(path.endsWith('/summary'))data={counts:{shipments:1,pending:1,inTransit:0,delivered:0,exceptions:0},recent:enquiry?[enquiry]:[]};
+    else if(path.endsWith('/receipts')||path.endsWith('/shipment-options'))data={records:[record],total:1};
+    else if(path.endsWith('/profit-loss'))data={rows:[{shipmentId:id,reference:record.reference,name:record.name,date:'2026-12-23',cost:800,margin:50,entryCount:1}],total:1,summary:{cost:800,margin:50,profit:50,loss:0}};
     else if(path.endsWith('/records'))data=options.method==='POST'?{record}:{records:[record],total:1};
     else if(path.endsWith('/records/'+id))data={record};
     else if(path.startsWith('/api/internal/vendors/')&&options.method==='PATCH'){const index=vendors.findIndex(v=>path.endsWith('/'+v.id));if(index>=0)vendors.splice(index,1);data={ok:true};}
     else if(path.endsWith('/vendors')){if(options.method==='POST'){const v={id,name:JSON.parse(options.body).name,created_at:'2026-12-22'};vendors.push(v);data={vendor:v};}else data={vendors};}
-    else if(path==='/api/internal/payments')data={payments:[{id,shipment_id:id,amount:noPayments?null:20,status:noPayments?'not_recorded':'paid',payment_count:noPayments?0:1,net_paid:noPayments?0:20,outstanding:noPayments?100:80,method:noPayments?'':'UPI',royalt_shipments:{reference:record.reference,royalt_customers:{name:record.name}}}],total:1};
+    else if(path==='/api/internal/payments')data={payments:[{id,shipment_id:id,amount:noPayments?null:20,status:noPayments?'not_recorded':'paid',payment_count:noPayments?0:1,net_paid:noPayments?0:20,outstanding:noPayments?100:80,totalValue:1000,perKg:500,differenceAmount:noPayments?1000:980,manualMargin:noPayments?null:50,method:noPayments?'':'UPI',royalt_shipments:{reference:record.reference,royalt_customers:{name:record.name}}}],total:1};
     else if(path.endsWith('/payments'))data={payments:initialPayments??[{amount:20,status:'paid',method:'UPI'},{amount:5,status:'refunded',method:'UPI'}]};
     else if(path.endsWith('/documents'))data={documents:[]};
     else if(path.endsWith('/events'))data={events:[]};
@@ -36,12 +38,12 @@ test('staff UI creates bookings, edits package details and opens payment/documen
   const {window,calls,close}=await mount('staff');const d=window.document;
   try {
     assert.equal(d.querySelector('[data-tab=staff]'),null);assert.match(d.querySelector('.metrics').textContent,/Delayed \/ exception/);
-    d.querySelector('#add').click();let f=d.querySelector('dialog form');f.elements.name.value='Test customer';f.elements.phone.value='9000000000';f.elements.message.value='Parcel';f.elements.weight.value='2';f.elements.namedItem('length').value='10';
+    d.querySelector('#add').click();let f=d.querySelector('dialog form');f.elements.name.value='Test customer';f.elements.phone.value='9000000000';f.elements.message.value='Parcel';f.elements.weight.value='2';f.elements.perKg.value='500';f.elements.namedItem('length').value='10';
     f.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));await waitFor(()=>d.querySelector('#payments'));
     const booking=JSON.parse(calls.find(c=>c.path.endsWith('/records')&&c.options.method==='POST').options.body);assert.equal(booking.dimensions.length,'10');assert.ok(booking.requestKey);
     f=d.querySelector('dialog form');assert.equal(f.elements.shippingCost,undefined);assert.equal(f.elements.sellingPrice,undefined);f.elements.receiverName.value='Recipient';f.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));await waitFor(()=>calls.some(c=>c.options.method==='PATCH'));
     const patch=JSON.parse(calls.find(c=>c.options.method==='PATCH').options.body);assert.equal(patch.receiver.name,'Recipient');assert.equal(patch.updatedAt,record.updatedAt);assert.equal(patch.shippingCost,undefined);assert.equal(patch.sellingPrice,undefined);
-    await waitFor(()=>d.querySelector('#payments')&&!d.querySelector('dialog form button').disabled);d.querySelector('#payments').click();await waitFor(()=>d.querySelector('dialog [name=amount]'));assert.match(d.querySelector('dialog').textContent,/85\.00/);
+    await waitFor(()=>d.querySelector('#payments')&&!d.querySelector('dialog form button[type=submit]').disabled);d.querySelector('#payments').click();await waitFor(()=>d.querySelector('#add-reference-payment'));assert.match(d.querySelector('dialog').textContent,/1,000\.00/);
     d.querySelector('dialog [data-close]').click();d.querySelector('[data-tab=shipments]').click();await waitFor(()=>d.querySelector('[data-record]'));d.querySelector('[data-record]').click();await waitFor(()=>d.querySelector('#documents'));d.querySelector('#documents').click();await waitFor(()=>d.querySelector('dialog input[type=file]'));assert.equal(d.querySelector('dialog input[type=file]').accept,'application/pdf');
   } finally {close();}
 });
@@ -51,52 +53,58 @@ test('admin UI includes the invitation workflow without offering public registra
   finally {close();}
 });
 
-test('vendor tab saves and displays escaped names, and refresh retains the list',async()=>{
-  const {window,calls,close}=await mount('staff');const d=window.document;
-  try{
-    d.querySelector('[data-tab=vendors]').click();await waitFor(()=>d.querySelector('#staff-content').textContent.includes('No vendors yet'));
-    assert.equal(d.querySelector('#add').textContent,'+ Add vendor');d.querySelector('#add').click();
-    const f=d.querySelector('dialog form');f.elements.name.value='Vendor <img src=x onerror=alert(1)>';
-    f.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
-    await waitFor(()=>d.querySelector('#staff-content').textContent.includes('Vendor <img'));
-    assert.equal(d.querySelector('#staff-content img'),null);assert.equal(d.querySelector('dialog').open,false);
-    d.querySelector('#refresh').click();await waitFor(()=>calls.filter(c=>c.path.endsWith('/vendors')&&!c.options.method).length===3);
-    assert.match(d.querySelector('#staff-content').textContent,/Vendor <img/);
-  }finally{close();}
+test('Receipts replaces Vendors and saves Received or Pending in the site dropdown',async()=>{
+ const {window,calls,close}=await mount('staff');const d=window.document;
+ try{assert.equal(d.querySelector('[data-tab=vendors]'),null);assert.ok(d.querySelector('[data-tab=profitLoss]'));d.querySelector('[data-tab=receipts]').click();await waitFor(()=>d.querySelector('[data-receipt-id]'));
+ const select=d.querySelector('[data-receipt-id]');assert.equal(select.value,'pending');select.value='received';select.dispatchEvent(new window.Event('change'));await waitFor(()=>calls.some(c=>c.path.endsWith('/receipt')&&c.options.method==='PATCH'));assert.equal(JSON.parse(calls.find(c=>c.path.endsWith('/receipt')&&c.options.method==='PATCH').options.body).receiptStatus,'received');}
+ finally{close();}
 });
 
-test('payments tab shows customer receipts and records payments against the selected shipment',async()=>{
-  const {window,calls,close}=await mount('staff',{initialVendors:[{id,name:'Test vendor'}]});const d=window.document;
-  try{
-    d.querySelector('[data-tab=payments]').click();await waitFor(()=>d.querySelector('[data-payment-shipment]'));
-    assert.match(d.querySelector('#staff-content').textContent,/Test customer/);
-    d.querySelector('#add').click();await waitFor(()=>d.querySelector('dialog [name=q]'));
-    let f=d.querySelector('dialog form');f.elements.q.value='Test';f.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
-    await waitFor(()=>d.querySelector('[data-select-payment]'));d.querySelector('[data-select-payment]').click();await waitFor(()=>d.querySelector('dialog [name=amount]'));
-    f=d.querySelector('dialog form');assert.equal(f.elements.amount.tagName,'OUTPUT');assert.equal(f.querySelector('input[name=amount]'),null);assert.equal(f.elements.bookingDate.type,'date');assert.match(f.elements.vendorId.textContent,/Test vendor/);
-    assert.ok(f.elements.status.closest('label').nextElementSibling.contains(f.elements.comment));f.elements.comment.value='Customer payment note';
-    f.elements.vendorId.value=id;f.elements.service.value='Express';f.elements.origin.value='Hyderabad';f.elements.destination.value='London';f.elements.weight.value='2.5';
-    f.elements.subTotal.value='60';f.elements.extraCharges.value='5';f.elements.margin.value='20';f.elements.margin.dispatchEvent(new window.Event('input',{bubbles:true}));assert.equal(f.elements.amount.value,'85.00');
-    f.elements.method.value='UPI';f.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
-    await waitFor(()=>calls.some(c=>c.path.endsWith('/'+id+'/payments')&&c.options.method==='POST'));
-    const body=JSON.parse(calls.find(c=>c.path.endsWith('/'+id+'/payments')&&c.options.method==='POST').options.body);
-    assert.equal(body.amount,85);assert.equal(body.vendorId,id);assert.equal(body.bookingDate.length,10);assert.equal(body.subTotal,'60');assert.equal(body.extraCharges,'5');assert.equal(body.margin,'20');assert.equal(body.status,'paid');assert.ok(body.requestKey);
-    assert.equal(body.comment,'Customer payment note');
-    await waitFor(()=>calls.filter(c=>c.path==='/api/internal/payments').length===2);
-  }finally{close();}
+test('Payments reference dropdown fills shipment values and computes difference while margin is manual',async()=>{
+ const {window,calls,close}=await mount('staff');const d=window.document;
+ try{d.querySelector('[data-tab=payments]').click();await waitFor(()=>d.querySelector('[data-payment-shipment]'));d.querySelector('#add').click();await waitFor(()=>d.querySelector('dialog [name=referenceId]'));
+ const f=d.querySelector('dialog form');f.elements.referenceId.value=id;f.elements.referenceId.dispatchEvent(new window.Event('change'));await waitFor(()=>f.elements.customerName.value==='Test customer');
+ assert.equal(f.elements.destination.value,'London');assert.equal(f.elements.perKg.value,'500');assert.equal(f.elements.weight.value,'2');assert.equal(f.elements.totalValue.value,'1000.00');assert.equal(f.elements.totalValue.tagName,'OUTPUT');assert.equal(f.elements.customerName.readOnly,true);
+ f.elements.paymentAmount.value='800';f.elements.paymentAmount.dispatchEvent(new window.Event('input'));assert.equal(f.elements.differenceAmount.value,'200.00');f.elements.manualMargin.value='50';f.elements.method.value='UPI';f.elements.comment.value='Receipt note';f.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+ await waitFor(()=>calls.some(c=>c.path.endsWith('/'+id+'/payments')&&c.options.method==='POST'));const body=JSON.parse(calls.find(c=>c.path.endsWith('/'+id+'/payments')&&c.options.method==='POST').options.body);assert.equal(body.accountingMode,true);assert.equal(body.paymentAmount,'800');assert.equal(body.manualMargin,'50');assert.equal(body.comment,'Receipt note');assert.ok(body.requestKey);}
+ finally{close();}
 });
 
-test('Vendors tab provides Delete for every vendor, allows cancellation and refreshes after deletion',async()=>{
-  const {window,calls,close}=await mount('staff',{initialVendors:[{id,name:'Example vendor'}]});const d=window.document;
-  try{
-    d.querySelector('[data-tab=vendors]').click();await waitFor(()=>d.querySelector('[data-delete-vendor]'));
-    d.querySelector('[data-delete-vendor]').click();assert.match(d.querySelector('dialog').textContent,/Existing payments will retain/);
-    assert.ok(d.querySelector('dialog').classList.contains('compact-dialog'));assert.equal(d.querySelector('#dialog-title').textContent,'Confirm delete');assert.equal(d.querySelector('dialog [type=submit]').textContent,'Confirm delete');
-    d.querySelector('#cancel-delete-vendor').click();assert.ok(d.querySelector('[data-delete-vendor]'));assert.equal(calls.filter(c=>c.options.method==='PATCH').length,0);
-    d.querySelector('[data-delete-vendor]').click();d.querySelector('dialog form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
-    await waitFor(()=>d.querySelector('#staff-content').textContent.includes('No vendors yet'));
-    const patch=calls.find(c=>c.options.method==='PATCH');assert.equal(patch.path,'/api/internal/vendors/'+id);assert.equal(JSON.parse(patch.options.body).action,'delete');
-  }finally{close();}
+test('Profit/Loss shows saved margin totals and sends an inclusive payment-date search',async()=>{
+ const {window,calls,close}=await mount('staff');const d=window.document;
+ try{d.querySelector('[data-tab=profitLoss]').click();await waitFor(()=>d.querySelector('#profit-filter'));assert.match(d.querySelector('#staff-content').textContent,/Total margin/);assert.match(d.querySelector('#staff-content').textContent,/RT-20261014/);
+ const f=d.querySelector('#profit-filter');f.elements.from.value='2026-12-01';f.elements.to.value='2026-12-23';f.elements.reportSearch.value='Test customer';f.elements.reportSort.value='margin_desc';f.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));await waitFor(()=>calls.filter(c=>c.path.endsWith('/profit-loss')).length===2);assert.equal(d.querySelector('#add').hidden,true);const query=new URL(calls.filter(c=>c.path.endsWith('/profit-loss')).at(-1).url,'https://royalt.test').searchParams;assert.equal(query.get('q'),'Test customer');assert.equal(query.get('sort'),'margin_desc');}
+ finally{close();}
+});
+
+test('themed dropdowns and calendar toggle, select values and dismiss without submitting',async()=>{
+ const {window,calls,close}=await mount('staff');const d=window.document;
+ try{
+   d.querySelector('[data-tab=receipts]').click();await waitFor(()=>d.querySelector('.staff-control-button'));
+   let button=d.querySelector('.staff-control-button');button.click();assert.ok(d.querySelector('[role=listbox]'));button.click();assert.equal(d.querySelector('.staff-popup'),null);
+   button.click();[...d.querySelectorAll('[role=option]')].find(b=>b.textContent==='Received').click();await waitFor(()=>calls.some(c=>c.path.endsWith('/receipt')));
+   assert.equal(d.querySelector('.staff-popup'),null);
+   d.querySelector('[data-tab=profitLoss]').click();await waitFor(()=>d.querySelector('.staff-date-button'));
+   assert.match(d.querySelector('#staff-content').textContent,/Total cost/);assert.match(d.querySelector('#staff-content').textContent,/800\.00/);
+   const reportCalls=calls.filter(c=>c.path.endsWith('/profit-loss')).length;button=d.querySelector('.staff-date-button');button.click();assert.ok(d.querySelector('.staff-calendar'));button.click();assert.equal(d.querySelector('.staff-calendar'),null);
+   button.click();d.querySelector('.calendar-grid button').click();assert.match(d.querySelector('[name=from]').value,/^\d{4}-\d{2}-01$/);assert.equal(d.querySelector('.staff-calendar'),null);
+   button.click();d.querySelector('h1').click();assert.equal(d.querySelector('.staff-calendar'),null);
+   button.click();button.dispatchEvent(new window.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal(d.querySelector('.staff-calendar'),null);
+   assert.equal(calls.filter(c=>c.path.endsWith('/profit-loss')).length,reportCalls);
+ }finally{close();}
+});
+
+test('shipment and payment dates share the themed toggle calendar without saving records',async()=>{
+ const {window,calls,close}=await mount('staff');const d=window.document;
+ try{
+   d.querySelector('#add').click();await waitFor(()=>d.querySelector('dialog .staff-date-button'));
+   let button=d.querySelector('dialog .staff-date-button');button.click();assert.ok(d.querySelector('.staff-calendar'));button.click();assert.equal(d.querySelector('.staff-calendar'),null);
+   button.click();d.querySelector('.calendar-grid button').click();assert.match(d.querySelector('dialog [name=date]').value,/^\d{4}-\d{2}-01$/);assert.equal(d.querySelector('.staff-calendar'),null);assert.equal(d.querySelector('dialog').open,true);
+   d.querySelector('dialog [data-close]').click();d.querySelector('[data-tab=payments]').click();await waitFor(()=>d.querySelector('[data-payment-shipment]'));d.querySelector('#add').click();await waitFor(()=>d.querySelector('dialog .staff-date-button'));
+   button=d.querySelector('dialog .staff-date-button');button.click();assert.ok(d.querySelector('.staff-calendar'));button.click();assert.equal(d.querySelector('.staff-calendar'),null);
+   button.click();d.querySelector('.calendar-grid button').click();assert.match(d.querySelector('dialog [name=bookingDate]').value,/^\d{4}-\d{2}-01$/);assert.equal(d.querySelector('.staff-calendar'),null);assert.equal(d.querySelector('dialog').open,true);
+   assert.equal(calls.some(c=>['POST','PATCH'].includes(c.options.method)),false);
+ }finally{close();}
 });
 
 test('dialogs close on backdrop clicks while inside clicks and drags ending outside keep them open',async()=>{
@@ -119,28 +127,19 @@ test('payments lists a shipment without receipts and opens its payment form dire
   const {window,close}=await mount('staff',{noPayments:true});const d=window.document;
   try{
     d.querySelector('[data-tab=payments]').click();await waitFor(()=>d.querySelector('[data-payment-shipment]'));
-    assert.match(d.querySelector('#staff-content').textContent,/Test customer/);assert.match(d.querySelector('#staff-content').textContent,/Not recorded/);
+    assert.match(d.querySelector('#staff-content').textContent,/Test customer/);assert.match(d.querySelector('#staff-content').textContent,/Total Value/);
     assert.equal(d.querySelector('[data-payment-shipment]').textContent,'Record payment →');
-    d.querySelector('[data-payment-shipment]').click();await waitFor(()=>d.querySelector('dialog [name=vendorId]'));assert.equal(d.querySelector('dialog [name=amount]').tagName,'OUTPUT');assert.equal(d.querySelector('dialog input[name=amount]'),null);
+    d.querySelector('[data-payment-shipment]').click();await waitFor(()=>d.querySelector('dialog [name=referenceId]'));assert.equal(d.querySelector('dialog [name=totalValue]').tagName,'OUTPUT');assert.equal(d.querySelector('dialog input[name=totalValue]'),null);
   }finally{close();}
 });
 
-test('compact payment overview exposes actions and saved payments can edit charges with a display-only total',async()=>{
-  const receipt={id,shipment_id:id,vendor_id:id,sub_total:60,extra_charges:5,margin:20,amount:85,status:'paid',comment:'Original note',paid_at:'2026-12-22T00:00:00Z'};
-  const second='22222222-2222-4222-8222-222222222222';
-  const {window,calls,close}=await mount('staff',{initialVendors:[{id,name:'Original vendor'},{id:second,name:'Updated vendor'}],initialPayments:[receipt]});const d=window.document;
-  try{
-    d.querySelector('[data-tab=payments]').click();await waitFor(()=>d.querySelector('[data-edit-shipment]'));
-    assert.equal(d.querySelectorAll('.payment-overview th').length,3);assert.ok(d.querySelector('.payment-overview [data-payment-shipment]'));
-    d.querySelector('[data-edit-shipment]').click();await waitFor(()=>d.querySelector('#cancel-payment-edit'));
-    const f=d.querySelector('dialog form');assert.equal(f.elements.vendorId.value,id);assert.equal(f.elements.subTotal.value,'60');assert.equal(f.elements.amount.tagName,'OUTPUT');assert.equal(f.elements.amount.value,'85.00');
-    assert.equal(f.elements.status.value,'paid');assert.deepEqual([...f.elements.status.options].map(o=>o.value),['paid','pending','refunded']);assert.equal(f.elements.comment.value,'Original note');f.elements.status.value='pending';f.elements.comment.value='Updated <b>note</b>';
-    f.elements.vendorId.value=second;f.elements.subTotal.value='100.10';f.elements.extraCharges.value='0.20';f.elements.margin.value='5.70';f.elements.margin.dispatchEvent(new window.Event('input',{bubbles:true}));assert.equal(f.elements.amount.value,'106.00');
-    f.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));await waitFor(()=>calls.some(c=>c.options.method==='PATCH'&&c.path.endsWith('/payments/'+id)));
-    const patch=JSON.parse(calls.find(c=>c.options.method==='PATCH').options.body);assert.equal(patch.vendorId,second);assert.equal(patch.subTotal,'100.10');assert.equal(patch.extraCharges,'0.20');assert.equal(patch.margin,'5.70');assert.equal(patch.updatedAt,receipt.paid_at);assert.equal(patch.amount,undefined);
-    assert.equal(patch.status,'pending');assert.equal(patch.comment,'Updated <b>note</b>');
-    await waitFor(()=>d.querySelector('dialog [data-edit-payment]'));assert.ok(!calls.some(c=>c.options.method==='POST'));
-  }finally{close();}
+test('compact payment overview edits a saved payment with automatic difference and manual margin',async()=>{
+ const receipt={id,shipment_id:id,accounting_mode:true,manual_margin:50,shipment_total:1000,amount:800,status:'paid',comment:'Original note',method:'UPI',paid_at:'2026-12-22T00:00:00Z',booking_date:'2026-12-22'};
+ const {window,calls,close}=await mount('staff',{initialPayments:[receipt]});const d=window.document;
+ try{d.querySelector('[data-tab=payments]').click();await waitFor(()=>d.querySelector('[data-edit-shipment]'));assert.equal(d.querySelectorAll('.payment-overview th').length,3);d.querySelector('[data-edit-shipment]').click();await waitFor(()=>d.querySelector('dialog [name=manualMargin]'));
+ const f=d.querySelector('dialog form');assert.equal(f.elements.referenceId.disabled,true);assert.equal(f.elements.paymentAmount.value,'800');assert.equal(f.elements.manualMargin.value,'50');assert.equal(f.elements.totalValue.tagName,'OUTPUT');f.elements.paymentAmount.value='900';f.elements.paymentAmount.dispatchEvent(new window.Event('input'));assert.equal(f.elements.differenceAmount.value,'100.00');f.elements.manualMargin.value='-25';f.elements.status.value='pending';f.elements.comment.value='Updated note';f.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+ await waitFor(()=>calls.some(c=>c.options.method==='PATCH'&&c.path.endsWith('/payments/'+id)));const patch=JSON.parse(calls.find(c=>c.options.method==='PATCH').options.body);assert.equal(patch.paymentAmount,'900');assert.equal(patch.manualMargin,'-25');assert.equal(patch.status,'pending');assert.equal(patch.updatedAt,receipt.paid_at);assert.ok(!calls.some(c=>c.options.method==='POST'));}
+ finally{close();}
 });
 
 test('staff can open Rate list, download the predefined template and select an updated Excel file',async()=>{

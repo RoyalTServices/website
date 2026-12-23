@@ -1,5 +1,6 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 import {paymentTotal,shipmentPaymentRow} from './payment-math.js';
+import {accountingPayment,shipmentPricing} from './accounting-math.js';
 export const failure=(message,status=400)=>Object.assign(Error(message),{status});
 export const clean=(value,max=3000)=>typeof value==='string'?value.trim().slice(0,max):'';
 export function vendorName(value) {
@@ -33,6 +34,12 @@ export function paymentChargeEdit(values,current,shipment) {
   const row=shipmentPaymentRow(shipment,[current]);
   return {...paymentDetails({...values,comment:values.comment??current.comment??'',service:row.service,bookingDate:row.booking_date,origin:row.origin,destination:row.destination,weight:row.weight}),status:paymentStatus(values.status??current.status)};
 }
+export function accountingPaymentDetails(values,shipment){
+  if(values.shipmentUpdatedAt&&values.shipmentUpdatedAt!==shipment.updatedAt)throw failure('This shipment changed. Select its reference again before saving.',409);
+  if(!validDate(values.bookingDate))throw failure('Choose a valid payment date.');
+  const {difference_amount,...details}=accountingPayment(values,shipment);
+  return {...details,booking_date:values.bookingDate,service:clean(shipment.service,100),origin:clean(shipment.origin,120),destination:clean(shipment.destination,120),comment:paymentComment(values.comment),status:paymentStatus(values.status)};
+}
 export function numeric(value,label,{integer=false,min=0,max=99999999}={}) {
   if(value===''||value===undefined||value===null)return null;
   const n=Number(value);if(!Number.isFinite(n)||n<min||n>max||(integer&&!Number.isInteger(n)))throw failure(`Enter a valid ${label}.`);return n;
@@ -51,6 +58,7 @@ export function requestPayload(values,internal=false) {
   if(!internal&&clean(values.website))throw failure('The request could not be accepted.');
   const dimensions={};for(const field of ['length','width','height'])dimensions[field]=numeric(values.dimensions?.[field]??values[field],field,{min:0.01,max:9999});
   const payload={type,service:clean(values.service,100),address:clean(values.address,500),origin:clean(values.origin,120)||'India',destination:clean(values.destination,120),fromPin:clean(values.fromPin,6),toPin:clean(values.toPin,6),kind:clean(values.kind,30),weight:numeric(values.weight,'weight',{min:.001,max:99999}),boxes:numeric(values.boxes,'package count',{integer:true,min:1,max:9999}),dimensions,declaredValue:numeric(values.declaredValue,'declared value'),date:clean(values.date,10),message:clean(values.message||values.contents),carrier:['DHL','UPS','SELF'].includes(values.carrier)?values.carrier:'',selfService:clean(values.selfService,200),consent:!internal,receiver:{name:clean(values.receiver?.name,100),phone:clean(values.receiver?.phone,30),address:clean(values.receiver?.address,500)},trackingId:clean(values.trackingId,80)};
+  if(internal&&values.perKg!==undefined)payload.perKg=shipmentPricing({...values,weight:payload.weight}).perKg;
   if(payload.date&&!validDate(payload.date))throw failure('Enter a valid pickup date.');
   if(!internal&&type==='pickup'&&payload.date<businessDate())throw failure('Choose today or a future pickup date.');
   payload.contents=clean(values.contents);payload.intent=clean(values.intent,30);

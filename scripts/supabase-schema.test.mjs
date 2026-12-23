@@ -61,6 +61,29 @@ test('vendor/payment migrations enforce staff access, unique vendors and calcula
   }finally{await db.close();}
 });
 
+test('shipment accounting migration preserves old declared values, calculates totals and protects receipt/report access',async()=>{
+  const db=await database();try{
+    for(const name of ['20261222000000_vendors.sql','20261222000001_payment_details.sql','20261222000002_payment_edits.sql','20261222000003_payment_comments.sql','20261222000004_vendor_deletion.sql'])await db.exec(await fs.readFile(new URL('../supabase/migrations/'+name,import.meta.url),'utf8'));
+    const customer=(await db.query("insert into public.royalt_customers(name) values('Preserved customer') returning id")).rows[0].id;
+    const old=(await db.query("insert into public.royalt_shipments(reference,customer_id,weight,declared_value) values('RT-OLD',$1,2,1234) returning id",[customer])).rows[0].id;
+    await db.exec(await fs.readFile(new URL('../supabase/migrations/20261223201703_shipment_receipts_profit_loss.sql',import.meta.url),'utf8'));
+    const preserved=(await db.query('select declared_value,per_kg,total_value,receipt_status from public.royalt_shipments where id=$1',[old])).rows[0];assert.equal(Number(preserved.declared_value),1234);assert.equal(preserved.per_kg,null);assert.equal(preserved.total_value,null);assert.equal(preserved.receipt_status,'pending');
+    const staff='33333333-3333-4333-8333-333333333333',session='55555555-5555-4555-8555-555555555555';
+    await db.query('insert into auth.users(id) values($1)',[staff]);await db.query('insert into auth.sessions(id,user_id) values($1,$2)',[session,staff]);await db.query("insert into public.royalt_staff_profiles(id,email,role) values($1,'accounting@example.com','staff')",[staff]);
+    const created=(await db.query("insert into public.royalt_shipments(reference,customer_id,weight,legacy_data) values('RT-PRICED',$1,2.555,'{\"perKg\":100.10}') returning id,total_value,updated_at",[customer])).rows[0];assert.equal(Number(created.total_value),255.76);
+    await db.query("select set_config('request.uid',$1,false)",[staff]);await db.query("select set_config('request.jwt',$1,false)",[JSON.stringify({session_id:session})]);await db.exec('set role authenticated');
+    const changed=await db.query('select public.royalt_update_shipment($1,$2,$3::jsonb) as changed',[created.id,created.updated_at,{per_kg:500,weight:2}]);assert.equal(changed.rows[0].changed,true);
+    assert.equal(Number((await db.query('select total_value from public.royalt_shipments where id=$1',[created.id])).rows[0].total_value),1000);
+    await db.query("update public.royalt_shipments set receipt_status='received' where id=$1",[created.id]);
+    await db.query("insert into public.royalt_payments(shipment_id,amount,method,accounting_mode,manual_margin,shipment_total,per_kg,weight,booking_date) values($1,800,'UPI',true,-25,1000,500,2,'2026-12-23')",[created.id]);
+    const payment=(await db.query('select difference_amount from public.royalt_payments where shipment_id=$1',[created.id])).rows[0];assert.equal(Number(payment.difference_amount),200);
+    const report=(await db.query("select public.royalt_profit_loss('2026-12-23','2026-12-23',0) as report")).rows[0].report;assert.equal(report.summary.cost,800);assert.equal(report.rows[0].cost,800);assert.equal(report.summary.margin,-25);assert.equal(report.rows[0].reference,'RT-PRICED');assert.equal(report.summary.loss,25);assert.equal((await db.query("select public.royalt_profit_loss(null,null,0,'rt-priced','margin_desc') as report")).rows[0].report.total,1);assert.equal((await db.query("select public.royalt_profit_loss(null,null,0,'no-match','margin_desc') as report")).rows[0].report.summary.cost,0);
+    assert.equal((await db.query("select public.royalt_profit_loss('2026-12-24',null,0) as report")).rows[0].report.total,0);
+    await db.exec("select set_config('request.uid','',false)");assert.equal((await db.query('select public.royalt_profit_loss(null,null,0) as report')).rows[0].report.total,0);
+    await db.exec('reset role;set role anon');await assert.rejects(db.query('select public.royalt_profit_loss(null,null,0)'),/permission denied/i);
+  }finally{await db.close();}
+});
+
 test('invoice issue uses confirmed bookings, immutable snapshots, one number per booking and private tables',async()=>{
   const db=await database();try{
     const staff='33333333-3333-4333-8333-333333333333';

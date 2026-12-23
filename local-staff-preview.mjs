@@ -1,7 +1,8 @@
+import {shipmentPricing,profitLossReport} from './accounting-math.js';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {requestStore} from './request-store.mjs';
-import {failure,vendorName,numeric,requestPayload,reference,uuid,paymentDetails,paymentChargeEdit} from './business-validation.mjs';
+import {failure,vendorName,numeric,requestPayload,reference,uuid,paymentDetails,paymentChargeEdit,accountingPaymentDetails,validDate} from './business-validation.mjs';
 import {shipmentPaymentRow} from './payment-math.js';
 
 // Explicit, loopback-only preview. This never connects to hosted staff data.
@@ -26,6 +27,26 @@ export function localStaffPreview(root,{storage=requestStore(root,{databaseUrl:'
       if(pathname==='/api/internal/session'){send(res,200,{user});return true;}
       if(pathname==='/api/internal/logout'){send(res,200,{ok:true});return true;}
       if(pathname==='/api/internal/login')throw failure('This is a local preview. Refresh to reopen it.');
+      if(['/api/internal/receipts','/api/internal/shipment-options'].includes(pathname)&&req.method==='GET'){
+        const store=await storage.read(),page=Math.max(0,Number(url.searchParams.get('page'))||0);
+        const records=store.records.toSorted((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||''))||b.id.localeCompare(a.id));
+        send(res,200,{records:records.slice(page*50,page*50+50).map(r=>({...r,...shipmentPricing(r),receiptStatus:r.receiptStatus||'pending'})),total:records.length});return true;
+      }
+      if(pathname==='/api/internal/profit-loss'&&req.method==='GET'){
+        const from=url.searchParams.get('from')||'',to=url.searchParams.get('to')||'',q=(url.searchParams.get('q')||'').trim().slice(0,200),sort=url.searchParams.get('sort')||'date_desc',page=Math.max(0,Number(url.searchParams.get('page'))||0);
+        if(from&&!validDate(from)||to&&!validDate(to)||from&&to&&from>to)throw failure('Choose a valid date range.');
+        const store=await storage.read();send(res,200,profitLossReport(store.records,store.payments||[],{from,to,page,q,sort}));return true;
+      }
+      const receipt=pathname.match(/^\/api\/internal\/records\/([a-f0-9-]+)\/receipt$/i);
+      if(receipt){
+        if(req.method!=='PATCH')throw failure('Method not allowed.',405);
+        const v=await body(req);if(!['received','pending'].includes(v.receiptStatus))throw failure('Choose Received or Pending.');
+        await storage.mutate(store=>{
+          const record=store.records.find(r=>r.id===receipt[1]);if(!record)throw failure('Shipment not found.',404);
+          if(record.updatedAt!==v.updatedAt)throw failure('This shipment changed. Refresh before saving.',409);
+          record.receiptStatus=v.receiptStatus;record.updatedAt=new Date().toISOString();
+        });send(res,200,{ok:true});return true;
+      }
       if(pathname==='/api/internal/vendors'){
         if(req.method==='GET'){const store=await storage.read();send(res,200,{vendors:(store.vendors||[]).filter(v=>!v.deleted_at).toSorted((a,b)=>a.name.localeCompare(b.name))});return true;}
         if(req.method!=='POST')throw failure('Method not allowed.',405);
@@ -56,7 +77,7 @@ export function localStaffPreview(root,{storage=requestStore(root,{databaseUrl:'
         }
         if(req.method!=='POST')throw failure('Method not allowed.',405);
         const v=await body(req),validated=requestPayload(v,true),now=new Date().toISOString();
-        const record={...validated.payload,...validated.customer,id:randomUUID(),reference:reference(),status:'new',trackingStatus:'pending',shippingCost:0,sellingPrice:0,createdAt:now,updatedAt:now,history:[]};
+        const record={...validated.payload,...validated.customer,...shipmentPricing(validated.payload),receiptStatus:'pending',id:randomUUID(),reference:reference(),status:'new',trackingStatus:'pending',shippingCost:0,sellingPrice:0,createdAt:now,updatedAt:now,history:[]};
         await storage.mutate(store=>store.records.push(record));send(res,201,{record});return true;
       }
       if(pathname==='/api/internal/payments'&&req.method==='GET'){
@@ -73,9 +94,9 @@ export function localStaffPreview(root,{storage=requestStore(root,{databaseUrl:'
           const shipment=store.records.find(r=>r.id===edit[1]),current=(store.payments||[]).find(p=>p.id===edit[2]&&p.shipment_id===edit[1]);
           if(!shipment||!current)throw failure('Payment not found.',404);
           if(v.updatedAt!==(current.updated_at||current.created_at||current.paid_at))throw failure('This payment changed. Reopen it before saving.',409);
-          const patch=paymentChargeEdit(v,current,shipment);
-          if(patch.vendor_id!==current.vendor_id&&!(store.vendors||[]).some(vendor=>vendor.id===patch.vendor_id&&!vendor.deleted_at))throw failure('Select an existing vendor.');
-          Object.assign(current,patch,{updated_at:new Date().toISOString()});return current;
+          const patch=v.accountingMode===true?accountingPaymentDetails(v,shipment):paymentChargeEdit(v,current,shipment);
+          if(!patch.accounting_mode&&patch.vendor_id!==current.vendor_id&&!(store.vendors||[]).some(vendor=>vendor.id===patch.vendor_id&&!vendor.deleted_at))throw failure('Select an existing vendor.');
+          Object.assign(current,patch,patch.accounting_mode?{difference_amount:Math.round((patch.shipment_total-patch.amount)*100)/100}:{},{updated_at:new Date().toISOString()});return current;
         });send(res,200,{payment});return true;
       }
       const match=pathname.match(/^\/api\/internal\/records\/([a-f0-9-]+)(\/payments)?$/i);
@@ -84,11 +105,11 @@ export function localStaffPreview(root,{storage=requestStore(root,{databaseUrl:'
         if(match[2]){
           if(req.method==='GET'){const store=await storage.read();send(res,200,{payments:(store.payments||[]).filter(p=>p.shipment_id===record.id).map(p=>({...p,royalt_vendors:{name:(store.vendors||[]).find(v=>v.id===p.vendor_id)?.name}}))});return true;}
           if(req.method!=='POST')throw failure('Method not allowed.',405);
-          const v=await body(req),details=paymentDetails(v),amount=details.amount;
+          const v=await body(req),details=v.accountingMode===true?accountingPaymentDetails(v,record):paymentDetails(v),amount=details.amount;
           if(!amount||!v.method?.trim()||v.method.length>50||!['paid','pending','refunded'].includes(v.status)||!uuid(v.requestKey))throw failure('Enter a valid amount, payment method and status.');
           await storage.mutate(store=>{store.payments||=[];if(store.payments.some(p=>p.idempotency_key===v.requestKey))return;
             if(details.vendor_id&&!(store.vendors||[]).some(v=>v.id===details.vendor_id&&!v.deleted_at))throw failure('Select an existing vendor.');
-            store.payments.push({id:randomUUID(),shipment_id:record.id,...details,currency:'INR',method:v.method.trim(),transaction_reference:String(v.transactionReference||'').slice(0,150),status:v.status,paid_at:new Date().toISOString(),idempotency_key:v.requestKey});});
+            store.payments.push({id:randomUUID(),shipment_id:record.id,...details,...(details.accounting_mode?{difference_amount:Math.round((details.shipment_total-details.amount)*100)/100}:{}),currency:'INR',method:v.method.trim(),transaction_reference:String(v.transactionReference||'').slice(0,150),status:v.status,paid_at:new Date().toISOString(),idempotency_key:v.requestKey});});
           send(res,201,{ok:true});return true;
         }
         if(req.method==='GET'){send(res,200,{record});return true;}
@@ -97,6 +118,7 @@ export function localStaffPreview(root,{storage=requestStore(root,{databaseUrl:'
             const current=store.records.find(r=>r.id===record.id);if(v.updatedAt!==current.updatedAt)throw failure('This shipment changed. Refresh before saving.',409);
             for(const key of ['service','status','trackingStatus','carrier','trackingId','pickupDate','estimatedDelivery','message','staffNotes','sender','receiver','dimensions','origin','destination','boxes','weight','declaredValue'])if(v[key]!==undefined)current[key]=v[key];
             for(const key of ['shippingCost','sellingPrice'])if(v[key]!==undefined)current[key]=numeric(v[key],key)??0;
+            if(v.perKg!==undefined||v.weight!==undefined&&current.perKg!=null)Object.assign(current,shipmentPricing({...current,...v}));
             current.updatedAt=new Date().toISOString();return current;
           });send(res,200,{record:saved});return true;
         }

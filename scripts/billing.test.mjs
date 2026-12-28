@@ -59,7 +59,8 @@ test('reprints show the logo and current payment number without editing issued d
   const record={snapshot,invoice_number:'TEST/2',issued_date:'2026-10-17'};
   const original=structuredClone(record);
   const html=invoiceHtml(record,{paymentPhone:'9999999999'});
-  assert.ok(html.includes('src="/assets/royal-t-logo.jpeg"'));
+  assert.ok(html.includes('grid-template-columns:1fr auto 1fr'));
+  assert.match(html, /<\/div><img src="\/assets\/royal-t-logo.jpeg"[^>]*><div class="meta">/);
   assert.ok(html.includes('PhonePe/GPay: 9999999999'));
   assert.deepEqual(record,original);
   snapshot.seller.paymentPhone='9999999999';

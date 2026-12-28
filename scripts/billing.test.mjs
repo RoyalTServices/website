@@ -52,3 +52,17 @@ test('billing defaults cannot be changed by staff; unconfirmed bookings cannot b
  assert.match(html,/PhonePe\/GPay: 9502295222/);assert.ok(html.includes(seller.gstin));
  assert.ok(html.includes('RoyalT is not responsible for delivery delays, custom clearance and duties and taxes.'));
  });
+
+test('reprints show the logo and current payment number without editing issued details',()=>{
+  const snapshot=invoiceCalculation(input,seller);
+  snapshot.booking={reference:'RT-OLD',service:'Courier',destination:'London'};
+  const record={snapshot,invoice_number:'TEST/2',issued_date:'2026-10-17'};
+  const original=structuredClone(record);
+  const html=invoiceHtml(record,{paymentPhone:'9999999999'});
+  assert.ok(html.includes('src="/assets/royal-t-logo.jpeg"'));
+  assert.ok(html.includes('PhonePe/GPay: 9999999999'));
+  assert.deepEqual(record,original);
+  snapshot.seller.paymentPhone='9999999999';
+  assert.ok(!invoiceHtml(record,{paymentPhone:''}).includes('PhonePe/GPay:'));
+  assert.ok(!invoiceHtml(record,{paymentPhone:'8888888888'}).includes('9999999999'));
+});

@@ -19,7 +19,7 @@ export async function jsonBody(req,maxBytes=32000) {
   if(Buffer.byteLength(value)>maxBytes)throw failure('The request is too large.',413);
   if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw failure('Enter valid request details.');return parsed;
 }
-const legacyRecord=s=>({id:s.id,reference:s.reference,type:s.request_type,status:s.booking_status,name:s.royalt_customers?.name||'',email:s.royalt_customers?.email||'',phone:s.royalt_customers?.phone||'',company:s.royalt_customers?.company||'',customerId:s.customer_id,service:s.service,address:s.sender?.address||'',sender:s.sender,receiver:s.receiver,origin:s.origin,destination:s.destination,fromPin:s.from_pin,toPin:s.to_pin,kind:s.shipment_kind,weight:s.weight||'',boxes:s.packages||'',dimensions:s.dimensions,declaredValue:s.declared_value,perKg:s.per_kg,totalValue:s.total_value,receiptStatus:s.receipt_status||'pending',message:s.package_description,pickupDate:s.pickup_date||'',carrier:s.courier_partner||'',trackingId:s.external_tracking_number,trackingStatus:s.tracking_status,shippingCost:s.shipping_cost,sellingPrice:s.selling_price,currency:s.currency,estimatedDelivery:s.estimated_delivery||'',deliveredAt:s.delivered_at||'',lastSync:s.last_tracking_sync||'',staffNotes:s.staff_notes,createdAt:s.created_at,updatedAt:s.updated_at,history:[...(s.legacy_data?.history||[]),...(s.royalt_activity||[]).map(e=>({at:e.created_at,text:e.message,by:'Staff'}))]});
+const legacyRecord=s=>({id:s.id,reference:s.reference,type:s.request_type,status:s.booking_status,name:s.royalt_customers?.name||'',email:s.royalt_customers?.email||'',phone:s.royalt_customers?.phone||'',company:s.royalt_customers?.company||'',customerId:s.customer_id,service:s.service,address:s.sender?.address||'',sender:s.sender,receiver:s.receiver,origin:s.origin,destination:s.destination,fromPin:s.from_pin,toPin:s.to_pin,kind:s.shipment_kind,weight:s.weight||'',boxes:s.packages||'',dimensions:s.dimensions,declaredValue:s.declared_value,perKg:s.per_kg,totalValue:s.total_value,receiptStatus:s.receipt_status||'pending',receiptReference:s.receipt_reference||'',receiptDocumentId:s.receipt_document_id||null,message:s.package_description,pickupDate:s.pickup_date||'',carrier:s.courier_partner||'',trackingId:s.external_tracking_number,trackingStatus:s.tracking_status,shippingCost:s.shipping_cost,sellingPrice:s.selling_price,currency:s.currency,estimatedDelivery:s.estimated_delivery||'',deliveredAt:s.delivered_at||'',lastSync:s.last_tracking_sync||'',staffNotes:s.staff_notes,createdAt:s.created_at,updatedAt:s.updated_at,history:[...(s.legacy_data?.history||[]),...(s.royalt_activity||[]).map(e=>({at:e.created_at,text:e.message,by:'Staff'}))]});
 
 export function supabaseApi({env=process.env,clients=supabaseClients,adapters=courierAdapters(env)}={}) {
   const digest=value=>createHash('sha256').update(value).digest();
@@ -132,7 +132,9 @@ export function supabaseApi({env=process.env,clients=supabaseClients,adapters=co
         if(req.method!=='PATCH')throw failure('Method not allowed.',405);
         const v=await jsonBody(req);if(!['received','pending'].includes(v.receiptStatus))throw failure('Choose Received or Pending.');
         if(!v.updatedAt)throw failure('Refresh the shipment before saving.');
-        const changed=await result(staff.from(shipments).update({receipt_status:v.receiptStatus,updated_at:new Date().toISOString()}).eq('id',receipt[1]).eq('updated_at',v.updatedAt).select('id').maybeSingle());
+        const reference=clean(v.receiptReference,150);if(v.receiptStatus==='received'&&!reference)throw failure('Enter the receipt reference number.');
+        if(v.receiptDocumentId){if(!uuid(v.receiptDocumentId))throw failure('Choose a valid receipt file.');const document=await result(staff.from('royalt_documents').select('id').eq('id',v.receiptDocumentId).eq('shipment_id',receipt[1]).eq('kind','receipt').maybeSingle());if(!document)throw failure('Receipt file not found.');}
+        const changed=await result(staff.from(shipments).update({receipt_status:v.receiptStatus,...(v.receiptStatus==='received'?{receipt_reference:reference,receipt_document_id:v.receiptDocumentId||null}:{}),updated_at:new Date().toISOString()}).eq('id',receipt[1]).eq('updated_at',v.updatedAt).select('id').maybeSingle());
         if(!changed)throw failure('This shipment changed. Refresh before saving.',409);
         send(res,200,{ok:true});return true;
       }
@@ -257,11 +259,15 @@ export function supabaseApi({env=process.env,clients=supabaseClients,adapters=co
           if(req.method==='GET'){const docs=await result(staff.from('royalt_documents').select('*').eq('shipment_id',id).order('created_at',{ascending:false}));const documents=[];for(const d of docs){const signed=await result(staff.storage.from('royalt-documents').createSignedUrl(d.object_path,60,{download:d.file_name}));documents.push({...d,url:signed.signedUrl});}send(res,200,{documents});return true;}
           if(req.method==='POST') {
             let bytes;if(req.body!==undefined){if(!Buffer.isBuffer(req.body))throw failure('Upload a PDF file.');bytes=req.body;}else {const chunks=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>2097152)throw failure('PDF files must be 2 MB or smaller.',413);chunks.push(chunk);}bytes=Buffer.concat(chunks);}
-            if(!bytes.length||bytes.length>2097152||bytes.subarray(0,5).toString()!=='%PDF-'||req.headers['content-type']!=='application/pdf')throw failure('Upload a valid PDF file up to 2 MB.');
-            const kind=url.searchParams.get('kind');if(!['label','invoice','pickup','pod','other'].includes(kind))throw failure('Choose a document type.');
-            const fileName=clean(url.searchParams.get('name'),150).replace(/[\/\\\u0000-\u001f]/g,'_')||'document.pdf',objectPath=id+'/'+randomUUID()+'.pdf';
-            await result(service.storage.from('royalt-documents').upload(objectPath,bytes,{contentType:'application/pdf',upsert:false}));
-            try{await result(staff.from('royalt_documents').insert({shipment_id:id,object_path:objectPath,file_name:fileName,content_type:'application/pdf',size_bytes:bytes.length,kind,uploaded_by:profile.id}));}catch(error){await service.storage.from('royalt-documents').remove([objectPath]);throw error;}send(res,201,{ok:true});return true;
+            const contentType=req.headers['content-type'],kind=url.searchParams.get('kind');
+            const pdf=contentType==='application/pdf'&&bytes.subarray(0,5).toString()==='%PDF-';
+            const png=contentType==='image/png'&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+            const jpg=contentType==='image/jpeg'&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255;
+            if(!bytes.length||bytes.length>2097152||!(pdf||(kind==='receipt'&&(png||jpg))))throw failure('Upload a valid PDF, JPG or PNG up to 2 MB.');
+            if(!['label','invoice','pickup','pod','other','receipt'].includes(kind))throw failure('Choose a document type.');
+            const fileName=clean(url.searchParams.get('name'),150).replace(/[\/\\\u0000-\u001f]/g,'_')||'document.pdf',objectPath=id+'/'+randomUUID()+(png?'.png':jpg?'.jpg':'.pdf');
+            await result(service.storage.from('royalt-documents').upload(objectPath,bytes,{contentType,upsert:false}));
+            let document;try{document=await result(staff.from('royalt_documents').insert({shipment_id:id,object_path:objectPath,file_name:fileName,content_type:contentType,size_bytes:bytes.length,kind,uploaded_by:profile.id}).select('id').single());}catch(error){await service.storage.from('royalt-documents').remove([objectPath]);throw error;}send(res,201,{ok:true,documentId:document.id});return true;
           }
         }
       }

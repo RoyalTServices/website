@@ -22,7 +22,7 @@ export function shipmentPaymentRow(shipment,receipts=[]) {
   return {
     ...latest,shipment_id:shipment.id,...pricing,
     manualMargin:latest?.manual_margin??latest?.margin??null,
-    differenceAmount:pricing.totalValue===null?null:(Math.round(pricing.totalValue*100)-Math.round(netPaid*100))/100,
+    differenceAmount:latest?.calculated_margin?Number(latest.manual_margin):pricing.totalValue===null?null:(Math.round(pricing.totalValue*100)-Math.round(netPaid*100))/100,
     service:latest?.service??shipment.service,
     booking_date:latest?.booking_date??((shipment.created_at||shipment.createdAt)?new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Calcutta',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(shipment.created_at||shipment.createdAt)):''),
     origin:latest?.origin??shipment.origin,destination:latest?.destination??shipment.destination,weight:latest?.weight??shipment.weight,

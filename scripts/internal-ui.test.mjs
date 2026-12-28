@@ -56,17 +56,17 @@ test('admin UI includes the invitation workflow without offering public registra
 test('Receipts replaces Vendors and saves Received or Pending in the site dropdown',async()=>{
  const {window,calls,close}=await mount('staff');const d=window.document;
  try{assert.equal(d.querySelector('[data-tab=vendors]'),null);assert.ok(d.querySelector('[data-tab=profitLoss]'));d.querySelector('[data-tab=receipts]').click();await waitFor(()=>d.querySelector('[data-receipt-id]'));
- const select=d.querySelector('[data-receipt-id]');assert.equal(select.value,'pending');select.value='received';select.dispatchEvent(new window.Event('change'));await waitFor(()=>calls.some(c=>c.path.endsWith('/receipt')&&c.options.method==='PATCH'));assert.equal(JSON.parse(calls.find(c=>c.path.endsWith('/receipt')&&c.options.method==='PATCH').options.body).receiptStatus,'received');}
+ const select=d.querySelector('[data-receipt-id]');assert.equal(select.value,'pending');select.value='received';select.dispatchEvent(new window.Event('change'));await waitFor(()=>d.querySelector('dialog [name=receiptReference]'));const receiptForm=d.querySelector('dialog form');receiptForm.elements.receiptReference.value='RCPT-123';assert.match(receiptForm.elements.receiptFile.accept,/image\/png/);receiptForm.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));await waitFor(()=>calls.some(c=>c.path.endsWith('/receipt')&&c.options.method==='PATCH'));assert.equal(JSON.parse(calls.find(c=>c.path.endsWith('/receipt')&&c.options.method==='PATCH').options.body).receiptStatus,'received');}
  finally{close();}
 });
 
-test('Payments reference dropdown fills shipment values and computes difference while margin is manual',async()=>{
+test('Payments reference dropdown fills shipment values and computes difference with calculated margin',async()=>{
  const {window,calls,close}=await mount('staff');const d=window.document;
  try{d.querySelector('[data-tab=payments]').click();await waitFor(()=>d.querySelector('[data-payment-shipment]'));d.querySelector('#add').click();await waitFor(()=>d.querySelector('dialog [name=referenceId]'));
  const f=d.querySelector('dialog form');f.elements.referenceId.value=id;f.elements.referenceId.dispatchEvent(new window.Event('change'));await waitFor(()=>f.elements.customerName.value==='Test customer');
  assert.equal(f.elements.destination.value,'London');assert.equal(f.elements.perKg.value,'500');assert.equal(f.elements.weight.value,'2');assert.equal(f.elements.totalValue.value,'1000.00');assert.equal(f.elements.totalValue.tagName,'OUTPUT');assert.equal(f.elements.customerName.readOnly,true);
- f.elements.paymentAmount.value='800';f.elements.paymentAmount.dispatchEvent(new window.Event('input'));assert.equal(f.elements.differenceAmount.value,'200.00');f.elements.manualMargin.value='50';f.elements.method.value='UPI';f.elements.comment.value='Receipt note';f.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
- await waitFor(()=>calls.some(c=>c.path.endsWith('/'+id+'/payments')&&c.options.method==='POST'));const body=JSON.parse(calls.find(c=>c.path.endsWith('/'+id+'/payments')&&c.options.method==='POST').options.body);assert.equal(body.accountingMode,true);assert.equal(body.paymentAmount,'800');assert.equal(body.manualMargin,'50');assert.equal(body.comment,'Receipt note');assert.ok(body.requestKey);}
+ f.elements.vendorSubTotal.value='800';f.elements.vendorSubTotal.dispatchEvent(new window.Event('input'));assert.equal(f.elements.differenceAmount.value,'200.00');assert.equal(f.elements.manualMargin,undefined);f.elements.method.value='UPI';f.elements.comment.value='Receipt note';f.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+ await waitFor(()=>calls.some(c=>c.path.endsWith('/'+id+'/payments')&&c.options.method==='POST'));const body=JSON.parse(calls.find(c=>c.path.endsWith('/'+id+'/payments')&&c.options.method==='POST').options.body);assert.equal(body.accountingMode,true);assert.equal(body.vendorSubTotal,'800');assert.equal(body.manualMargin,undefined);assert.equal(body.comment,'Receipt note');assert.ok(body.requestKey);}
  finally{close();}
 });
 
@@ -82,7 +82,7 @@ test('themed dropdowns and calendar toggle, select values and dismiss without su
  try{
    d.querySelector('[data-tab=receipts]').click();await waitFor(()=>d.querySelector('.staff-control-button'));
    let button=d.querySelector('.staff-control-button');button.click();assert.ok(d.querySelector('[role=listbox]'));button.click();assert.equal(d.querySelector('.staff-popup'),null);
-   button.click();[...d.querySelectorAll('[role=option]')].find(b=>b.textContent==='Received').click();await waitFor(()=>calls.some(c=>c.path.endsWith('/receipt')));
+   button.click();[...d.querySelectorAll('[role=option]')].find(b=>b.textContent==='Received').click();await waitFor(()=>d.querySelector('dialog [name=receiptReference]'));d.querySelector('dialog [data-close]').click();
    assert.equal(d.querySelector('.staff-popup'),null);
    d.querySelector('[data-tab=profitLoss]').click();await waitFor(()=>d.querySelector('.staff-date-button'));
    assert.match(d.querySelector('#staff-content').textContent,/Total cost/);assert.match(d.querySelector('#staff-content').textContent,/800\.00/);
@@ -133,12 +133,12 @@ test('payments lists a shipment without receipts and opens its payment form dire
   }finally{close();}
 });
 
-test('compact payment overview edits a saved payment with automatic difference and manual margin',async()=>{
+test('compact payment overview edits a saved payment with automatic difference and calculated margin',async()=>{
  const receipt={id,shipment_id:id,accounting_mode:true,manual_margin:50,shipment_total:1000,amount:800,status:'paid',comment:'Original note',method:'UPI',paid_at:'2026-12-22T00:00:00Z',booking_date:'2026-12-22'};
  const {window,calls,close}=await mount('staff',{initialPayments:[receipt]});const d=window.document;
- try{d.querySelector('[data-tab=payments]').click();await waitFor(()=>d.querySelector('[data-edit-shipment]'));assert.equal(d.querySelectorAll('.payment-overview th').length,3);d.querySelector('[data-edit-shipment]').click();await waitFor(()=>d.querySelector('dialog [name=manualMargin]'));
- const f=d.querySelector('dialog form');assert.equal(f.elements.referenceId.disabled,true);assert.equal(f.elements.paymentAmount.value,'800');assert.equal(f.elements.manualMargin.value,'50');assert.equal(f.elements.totalValue.tagName,'OUTPUT');f.elements.paymentAmount.value='900';f.elements.paymentAmount.dispatchEvent(new window.Event('input'));assert.equal(f.elements.differenceAmount.value,'100.00');f.elements.manualMargin.value='-25';f.elements.status.value='pending';f.elements.comment.value='Updated note';f.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
- await waitFor(()=>calls.some(c=>c.options.method==='PATCH'&&c.path.endsWith('/payments/'+id)));const patch=JSON.parse(calls.find(c=>c.options.method==='PATCH').options.body);assert.equal(patch.paymentAmount,'900');assert.equal(patch.manualMargin,'-25');assert.equal(patch.status,'pending');assert.equal(patch.updatedAt,receipt.paid_at);assert.ok(!calls.some(c=>c.options.method==='POST'));}
+ try{d.querySelector('[data-tab=payments]').click();await waitFor(()=>d.querySelector('[data-edit-shipment]'));assert.equal(d.querySelectorAll('.payment-overview th').length,3);d.querySelector('[data-edit-shipment]').click();await waitFor(()=>d.querySelector('dialog [name=vendorSubTotal]'));
+ const f=d.querySelector('dialog form');assert.equal(f.elements.referenceId.disabled,true);assert.equal(f.elements.paymentAmount.value,'800.00');assert.equal(f.elements.manualMargin,undefined);assert.equal(f.elements.totalValue.tagName,'OUTPUT');f.elements.vendorSubTotal.value='900';f.elements.vendorSubTotal.dispatchEvent(new window.Event('input'));assert.equal(f.elements.differenceAmount.value,'100.00');assert.equal(f.elements.manualMargin,undefined);f.elements.status.value='pending';f.elements.comment.value='Updated note';f.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+ await waitFor(()=>calls.some(c=>c.options.method==='PATCH'&&c.path.endsWith('/payments/'+id)));const patch=JSON.parse(calls.find(c=>c.options.method==='PATCH').options.body);assert.equal(patch.vendorSubTotal,'900');assert.equal(patch.manualMargin,undefined);assert.equal(patch.status,'pending');assert.equal(patch.updatedAt,receipt.paid_at);assert.ok(!calls.some(c=>c.options.method==='POST'));}
  finally{close();}
 });
 

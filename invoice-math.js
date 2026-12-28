@@ -14,6 +14,7 @@ export function decimalUnits(value,places,label){
 }
 export function businessDetails(v){
   const d={};for(const [k,label,max,required]of [['businessName','business name',150,true],['tradeName','trading name',150,false],['address','business address',1000,true],['phone','business phone',30,false],['email','business email',150,false],['postalCode','postal code',6,false],['bankName','bank name',100,false],['bankAccount','bank account',40,false],['ifsc','IFSC',11,false],['upi','UPI ID',100,false],['terms','payment terms',1500,false],['signatory','authorised signatory',120,false]])d[k]=txt(v[k],label,max,required);
+  if(v.paymentPhone!==undefined)d.paymentPhone=txt(v.paymentPhone,'PhonePe/GPay number',30,false);
   d.gstin=txt(v.gstin,'a valid GSTIN',15).toUpperCase();if(!validGstin(d.gstin))fail('Enter a valid business GSTIN, including its check digit.');
   d.stateCode=String(v.stateCode||'');if(!gstStates[d.stateCode]||d.stateCode==='99'||d.gstin.slice(0,2)!==d.stateCode)fail('The business state must match the GSTIN state code.');
   d.invoicePrefix=String(v.invoicePrefix||'RTC').trim().toUpperCase();if(!/^[A-Z0-9]{1,4}$/.test(d.invoicePrefix))fail('Use 1–4 letters or digits for the invoice prefix.');

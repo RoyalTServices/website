@@ -12,7 +12,7 @@ test('Per KG times weight calculates exact paise and never reuses old declared v
   assert.deepEqual(shipmentPricing({perKg:'100.10',weight:'2.555'}),{perKg:100.1,totalValue:255.76});
   assert.equal(shipmentPricing({declaredValue:5000,weight:2}).totalValue,null);
   for(const values of [{perKg:-1,weight:2},{perKg:'1.001',weight:2},{perKg:10,weight:0},{perKg:10,weight:'1.0001'},{perKg:99999999,weight:2}])assert.throws(()=>shipmentPricing(values));
-  const payment=accountingPayment({paymentAmount:800,manualMargin:-25},{perKg:500,weight:2});assert.equal(payment.difference_amount,200);assert.equal(payment.manual_margin,-25);
+  const payment=accountingPayment({paymentAmount:800,manualMargin:-25},{perKg:500,weight:2});assert.equal(payment.difference_amount,200);assert.equal(payment.manual_margin,200);
 });
 
 test('profit/loss totals saved margins across references with inclusive booking-date filters',()=>{
@@ -45,16 +45,23 @@ test('local shipment pricing, receipts, reference payments, editing and date rep
     const created=await call('records',{name:'Accounting customer',phone:'9000000000',message:'Parcel',perKg:'500',weight:'2',declaredValue:'1234'});assert.equal(created.status,201);
     const record=created.data.record,id=record.id;assert.equal(record.totalValue,1000);assert.equal(record.declaredValue,1234);
     assert.equal((await call('receipts')).data.records[0].receiptStatus,'pending');assert.equal((await call('shipment-options')).data.records[0].id,id);
-    assert.equal((await call(`records/${id}/receipt`,{receiptStatus:'received',updatedAt:record.updatedAt},'PATCH')).status,200);
+    assert.equal((await call(`records/${id}/receipt`,{receiptStatus:'received',receiptReference:'RECEIPT-1',updatedAt:record.updatedAt},'PATCH')).status,200);
     const current=(await call(`records/${id}`)).data.record;
     const values={accountingMode:true,paymentAmount:'800',manualMargin:'50',bookingDate:'2026-12-23',method:'UPI',status:'paid',comment:'Accounting note',requestKey:randomUUID(),shipmentUpdatedAt:current.updatedAt,totalValue:9999};
     assert.equal((await call(`records/${id}/payments`,{...values,shipmentUpdatedAt:'old'})).status,409);
     assert.equal((await call(`records/${id}/payments`,values)).status,201);
-    handler=localStaffPreview(root);const saved=(await call(`records/${id}/payments`)).data.payments[0];assert.equal(saved.amount,800);assert.equal(saved.shipment_total,1000);assert.equal(saved.difference_amount,200);assert.equal(saved.manual_margin,50);
-    const report=(await call('profit-loss?from=2026-12-23&to=2026-12-23')).data;assert.equal(report.summary.margin,50);assert.equal(report.summary.cost,800);assert.equal(report.rows[0].reference,current.reference);assert.equal((await call('profit-loss?q=does-not-exist')).data.total,0);assert.equal((await call('profit-loss?q='+encodeURIComponent(current.reference)+'&sort=margin_desc')).data.total,1);
+    handler=localStaffPreview(root);const saved=(await call(`records/${id}/payments`)).data.payments[0];assert.equal(saved.amount,800);assert.equal(saved.shipment_total,1000);assert.equal(saved.difference_amount,200);assert.equal(saved.manual_margin,200);
+    const report=(await call('profit-loss?from=2026-12-23&to=2026-12-23')).data;assert.equal(report.summary.margin,200);assert.equal(report.summary.cost,800);assert.equal(report.rows[0].reference,current.reference);assert.equal((await call('profit-loss?q=does-not-exist')).data.total,0);assert.equal((await call('profit-loss?q='+encodeURIComponent(current.reference)+'&sort=margin_desc')).data.total,1);
     assert.equal((await call('profit-loss?from=2026-12-24')).data.total,0);assert.equal((await call('profit-loss?from=2026-12-24&to=2026-12-20')).status,400);
     assert.equal((await call(`records/${id}/payments/${saved.id}`,{...values,paymentAmount:'900',manualMargin:'-25',updatedAt:saved.updated_at||saved.paid_at},'PATCH')).status,200);
-    const edited=(await call(`records/${id}/payments`)).data.payments;assert.equal(edited.length,1);assert.equal(edited[0].difference_amount,100);assert.equal((await call('profit-loss')).data.summary.margin,-25);
+    const edited=(await call(`records/${id}/payments`)).data.payments;assert.equal(edited.length,1);assert.equal(edited[0].difference_amount,100);assert.equal((await call('profit-loss')).data.summary.margin,100);
     const unchanged=(await call(`records/${id}`)).data.record;assert.equal(unchanged.receiptStatus,'received');assert.equal(unchanged.declaredValue,1234);assert.equal(unchanged.totalValue,1000);
   }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await fs.rm(root,{recursive:true,force:true});}
 });
+
+ test('vendor totals and customer charges determine margin in exact paise',()=>{
+ const p=accountingPayment({vendorName:'Vendor A',vendorSubTotal:'800.10',vendorExtraCharges:'49.90',extraCharges:'100.25',manualMargin:'999999'},{perKg:'500',weight:'2'});
+ assert.equal(p.amount,850);assert.equal(p.manual_margin,250.25);assert.equal(p.vendor_name,'Vendor A');assert.equal(p.extra_charges,49.9);
+ assert.equal(accountingPayment({vendorSubTotal:1200,vendorExtraCharges:0,extraCharges:0},{perKg:500,weight:2}).manual_margin,-200);
+ assert.throws(()=>accountingPayment({vendorSubTotal:800,vendorExtraCharges:-1},{perKg:500,weight:2}));
+ });

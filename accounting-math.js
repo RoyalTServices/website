@@ -20,11 +20,19 @@ export const indiaDate=value=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Ca
 export function accountingPayment(values,shipment) {
   const price=shipmentPricing(shipment);
   if(price.totalValue===null)throw fail('Set Per KG and weight in the shipment before recording a payment.');
-  const amount=decimalUnits(values.paymentAmount,2,'payment amount');
-  const margin=decimalUnits(values.manualMargin,2,'margin',{signed:true});
-  if(amount<=0n||amount>9999999900n||margin>9999999900n||margin< -9999999900n)throw fail('Enter valid payment and margin amounts.');
-  const paymentAmount=Number(amount)/100;
-  return {accounting_mode:true,amount:paymentAmount,manual_margin:Number(margin)/100,shipment_total:price.totalValue,per_kg:price.perKg,weight:Number(shipment.weight),difference_amount:(Math.round(price.totalValue*100)-Number(amount))/100};
+  const detailed=values.vendorSubTotal!==undefined;
+  const subTotal=decimalUnits(detailed?values.vendorSubTotal:values.paymentAmount,2,'vendor sub total');
+  const vendorExtra=decimalUnits(values.vendorExtraCharges??0,2,'vendor extra charges');
+  const customerExtra=decimalUnits(values.extraCharges??0,2,'extra charges');
+  const amount=subTotal+vendorExtra;
+  const margin=BigInt(Math.round(price.totalValue*100))+customerExtra-amount;
+  if(amount<=0n||amount>9999999900n||margin>9999999900n||margin< -9999999900n)throw fail('Enter valid payment and charge amounts.');
+  const vendor=String(values.vendorName??'').trim();
+  if(vendor.length>150)throw fail('Vendor name must be 150 characters or fewer.');
+  return {accounting_mode:true,amount:Number(amount)/100,manual_margin:Number(margin)/100,
+    vendor_name:vendor,sub_total:Number(subTotal)/100,extra_charges:Number(vendorExtra)/100,
+    customer_extra_charges:Number(customerExtra)/100,calculated_margin:true,
+    shipment_total:price.totalValue,per_kg:price.perKg,weight:Number(shipment.weight),difference_amount:Number(margin)/100};
 }
 export function profitLossReport(shipments,payments,{from='',to='',page=0,q='',sort='date_desc'}={}) {
   const records=new Map(shipments.map(r=>[r.id,r])),groups=new Map();

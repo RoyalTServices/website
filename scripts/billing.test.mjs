@@ -44,3 +44,11 @@ test('billing defaults cannot be changed by staff; unconfirmed bookings cannot b
   const service={from(table){return {select(){return this;},eq(){return this;},async maybeSingle(){return {data:table==='royalt_invoices'?null:{id:'11111111-1111-4111-8111-111111111111',booking_status:'new',updated_at:'now',royalt_customers:{}}};},async single(){return {data:{details:seller,updated_at:'now'}};}};}};
   await assert.rejects(billingApi(service,{role:'staff'},{method:'POST'},'/api/internal/records/11111111-1111-4111-8111-111111111111/invoice',new URL('https://test'),async()=>input),{status:409});
 });
+
+ test('invoice carries PhonePe/GPay, GSTIN and the requested delivery disclaimer',()=>{
+ const configured=businessDetails({...seller,paymentPhone:'9502295222'});
+ const snapshot=invoiceCalculation(input,configured);snapshot.booking={reference:'RT-TEST',service:'Courier',destination:'London'};
+ const html=invoiceHtml({snapshot,invoice_number:'TEST/1',issued_date:'2026-12-26'});
+ assert.match(html,/PhonePe\/GPay: 9502295222/);assert.ok(html.includes(seller.gstin));
+ assert.ok(html.includes('RoyalT is not responsible for delivery delays, custom clearance and duties and taxes.'));
+ });

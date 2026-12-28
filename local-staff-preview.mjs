@@ -44,6 +44,7 @@ export function localStaffPreview(root,{storage=requestStore(root,{databaseUrl:'
         await storage.mutate(store=>{
           const record=store.records.find(r=>r.id===receipt[1]);if(!record)throw failure('Shipment not found.',404);
           if(record.updatedAt!==v.updatedAt)throw failure('This shipment changed. Refresh before saving.',409);
+          if(v.receiptStatus==='received'){if(!String(v.receiptReference||'').trim())throw failure('Enter the receipt reference number.');record.receiptReference=String(v.receiptReference).trim().slice(0,150);}
           record.receiptStatus=v.receiptStatus;record.updatedAt=new Date().toISOString();
         });send(res,200,{ok:true});return true;
       }
@@ -96,7 +97,7 @@ export function localStaffPreview(root,{storage=requestStore(root,{databaseUrl:'
           if(v.updatedAt!==(current.updated_at||current.created_at||current.paid_at))throw failure('This payment changed. Reopen it before saving.',409);
           const patch=v.accountingMode===true?accountingPaymentDetails(v,shipment):paymentChargeEdit(v,current,shipment);
           if(!patch.accounting_mode&&patch.vendor_id!==current.vendor_id&&!(store.vendors||[]).some(vendor=>vendor.id===patch.vendor_id&&!vendor.deleted_at))throw failure('Select an existing vendor.');
-          Object.assign(current,patch,patch.accounting_mode?{difference_amount:Math.round((patch.shipment_total-patch.amount)*100)/100}:{},{updated_at:new Date().toISOString()});return current;
+          Object.assign(current,patch,patch.accounting_mode?{difference_amount:Math.round((patch.shipment_total+(patch.customer_extra_charges||0)-patch.amount)*100)/100}:{},{updated_at:new Date().toISOString()});return current;
         });send(res,200,{payment});return true;
       }
       const match=pathname.match(/^\/api\/internal\/records\/([a-f0-9-]+)(\/payments)?$/i);
@@ -109,7 +110,7 @@ export function localStaffPreview(root,{storage=requestStore(root,{databaseUrl:'
           if(!amount||!v.method?.trim()||v.method.length>50||!['paid','pending','refunded'].includes(v.status)||!uuid(v.requestKey))throw failure('Enter a valid amount, payment method and status.');
           await storage.mutate(store=>{store.payments||=[];if(store.payments.some(p=>p.idempotency_key===v.requestKey))return;
             if(details.vendor_id&&!(store.vendors||[]).some(v=>v.id===details.vendor_id&&!v.deleted_at))throw failure('Select an existing vendor.');
-            store.payments.push({id:randomUUID(),shipment_id:record.id,...details,...(details.accounting_mode?{difference_amount:Math.round((details.shipment_total-details.amount)*100)/100}:{}),currency:'INR',method:v.method.trim(),transaction_reference:String(v.transactionReference||'').slice(0,150),status:v.status,paid_at:new Date().toISOString(),idempotency_key:v.requestKey});});
+            store.payments.push({id:randomUUID(),shipment_id:record.id,...details,...(details.accounting_mode?{difference_amount:Math.round((details.shipment_total+(details.customer_extra_charges||0)-details.amount)*100)/100}:{}),currency:'INR',method:v.method.trim(),transaction_reference:String(v.transactionReference||'').slice(0,150),status:v.status,paid_at:new Date().toISOString(),idempotency_key:v.requestKey});});
           send(res,201,{ok:true});return true;
         }
         if(req.method==='GET'){send(res,200,{record});return true;}

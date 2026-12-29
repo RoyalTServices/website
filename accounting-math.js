@@ -34,24 +34,40 @@ export function accountingPayment(values,shipment) {
     customer_extra_charges:Number(customerExtra)/100,calculated_margin:true,
     shipment_total:price.totalValue,per_kg:price.perKg,weight:Number(shipment.weight),difference_amount:Number(margin)/100};
 }
+export function shipmentReportCost(payments){
+  const entries=payments.filter(p=>(p.manual_margin??p.margin)!=null);
+  if(!entries.length)return null;
+  return Number(entries.reduce((sum,p)=>sum+decimalUnits(p.amount,2,'saved payment amount'),0n))/100;
+}
 export function profitLossReport(shipments,payments,{from='',to='',page=0,q='',sort='date_desc'}={}) {
-  const records=new Map(shipments.map(r=>[r.id,r])),groups=new Map();
+  const records=new Map(shipments.map(r=>[r.id,r])),groups=new Map(),latest=new Map();
   for(const payment of payments){
     const shipment=records.get(payment.shipment_id),margin=payment.manual_margin??payment.margin;
     if(!shipment||margin===null||margin===undefined)continue;
     const date=payment.booking_date||indiaDate(payment.paid_at||payment.created_at);
+    if(!latest.has(shipment.id)||date>latest.get(shipment.id))latest.set(shipment.id,date);
     if(from&&date<from||to&&date>to)continue;
     const cents=Number(decimalUnits(margin,2,'saved margin',{signed:true}));
     let group=groups.get(shipment.id);
-    if(!group){group={shipmentId:shipment.id,reference:shipment.reference,name:shipment.name||shipment.royalt_customers?.name||'',date,details:[shipment.origin,shipment.destination,shipment.service].filter(Boolean).join(' '),marginCents:0,costCents:0,entryCount:0};groups.set(shipment.id,group);}
+    if(!group){group={shipmentId:shipment.id,reference:shipment.reference,name:shipment.name||shipment.royalt_customers?.name||'',date,details:[shipment.origin,shipment.destination,shipment.service].filter(Boolean).join(' '),incomeCents:0,marginCents:0,costCents:0,entryCount:0};groups.set(shipment.id,group);}
     group.costCents+=Number(decimalUnits(payment.amount??0,2,'saved payment amount'));group.marginCents+=cents;group.entryCount++;if(date>group.date)group.date=date;
+  }
+  for(const shipment of shipments){
+    if((shipment.receiptStatus??shipment.receipt_status)!=='received')continue;
+    const value=shipment.totalValue??shipment.total_value??shipmentPricing(shipment).totalValue;
+    if(value==null)continue;
+    const date=latest.get(shipment.id)||indiaDate(shipment.createdAt||shipment.created_at);
+    if(from&&date<from||to&&date>to)continue;
+    const group=groups.get(shipment.id)??{shipmentId:shipment.id,reference:shipment.reference,name:shipment.name||shipment.royalt_customers?.name||'',date,details:[shipment.origin,shipment.destination,shipment.service].filter(Boolean).join(' '),marginCents:0,costCents:0,entryCount:0};
+    group.incomeCents=Number(decimalUnits(value,2,'receipt value'));
+    groups.set(shipment.id,group);
   }
   const query=String(q).trim().slice(0,200).toLowerCase();
   const all=[...groups.values()].filter(r=>[r.reference,r.name,r.details,r.date,r.costCents/100,r.marginCents/100,r.entryCount].join(' ').toLowerCase().includes(query)).sort((a,b)=>{
     const difference={margin_desc:b.marginCents-a.marginCents,margin_asc:a.marginCents-b.marginCents,cost_desc:b.costCents-a.costCents,cost_asc:a.costCents-b.costCents,date_asc:a.date.localeCompare(b.date)}[sort]??b.date.localeCompare(a.date);
     return difference||b.date.localeCompare(a.date)||a.reference.localeCompare(b.reference);
   });
-  const summary={cost:0,margin:0,profit:0,loss:0};for(const row of all){summary.cost+=row.costCents;summary.margin+=row.marginCents;summary.profit+=Math.max(0,row.marginCents);summary.loss+=Math.max(0,-row.marginCents);}
+  const summary={income:0,cost:0,margin:0,profit:0,loss:0};for(const row of all){summary.income+=row.incomeCents;summary.cost+=row.costCents;summary.margin+=row.marginCents;summary.profit+=Math.max(0,row.marginCents);summary.loss+=Math.max(0,-row.marginCents);}
   for(const key of Object.keys(summary))summary[key]/=100;
-  return {rows:all.slice(page*50,page*50+50).map(({marginCents,costCents,details,...row})=>({...row,cost:costCents/100,margin:marginCents/100})),total:all.length,summary};
+  return {rows:all.slice(page*50,page*50+50).map(({marginCents,costCents,incomeCents,details,...row})=>({...row,income:incomeCents/100,cost:costCents/100,margin:marginCents/100})),total:all.length,summary};
 }

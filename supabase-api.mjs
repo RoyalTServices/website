@@ -1,4 +1,4 @@
-import {shipmentPricing} from './accounting-math.js';
+import {shipmentPricing,shipmentReportCost} from './accounting-math.js';
 import {createHash,randomUUID,timingSafeEqual} from 'node:crypto';
 import {supabaseClients} from './supabase-client.mjs';
 import {failure,clean,uuid,reference,validDate,numeric,customer,requestPayload,publicTracking,vendorName,paymentDetails,paymentChargeEdit,paymentStatus,accountingPaymentDetails} from './business-validation.mjs';
@@ -195,11 +195,11 @@ export function supabaseApi({env=process.env,clients=supabaseClients,adapters=co
       }
       if(pathname==='/api/internal/records'&&req.method==='GET') {
         const page=Math.max(0,Math.min(10000,Number(url.searchParams.get('page'))||0)),q=clean(url.searchParams.get('q'),80).replace(/[^a-zA-Z0-9 @._-]/g,'');
-        let query=staff.from(shipments).select('*,royalt_customers(*),royalt_activity(*)',{count:'exact'}).order('created_at',{ascending:false});
+        let query=staff.from(shipments).select('*,royalt_customers(*),royalt_activity(*),royalt_payments(amount,manual_margin,margin)',{count:'exact'}).order('created_at',{ascending:false});
         if(url.searchParams.get('status'))query=query.eq('booking_status',url.searchParams.get('status'));
         if(url.searchParams.get('trackingStatus'))query=query.eq('tracking_status',url.searchParams.get('trackingStatus'));
         if(q){const people=await result(staff.from(customers).select('id').or(`name.ilike.%${q}%,email.ilike.%${q}%,phone.ilike.%${q}%`).limit(100));query=query.or(`reference.ilike.%${q}%,external_tracking_number.ilike.%${q}%,destination.ilike.%${q}%${people.length?',customer_id.in.('+people.map(p=>p.id).join(',')+')':''}`);}
-        const {data,count,error}=await query.range(page*50,page*50+49);if(error)throw failure('Shipments could not be read.',503);send(res,200,{records:data.map(legacyRecord),total:count,page});return true;
+        const {data,count,error}=await query.range(page*50,page*50+49);if(error)throw failure('Shipments could not be read.',503);send(res,200,{records:data.map(s=>({...legacyRecord(s),reportCost:shipmentReportCost(s.royalt_payments||[])})),total:count,page});return true;
       }
       if(pathname==='/api/internal/records'&&req.method==='POST') {
         const values=requestPayload(await jsonBody(req),true);

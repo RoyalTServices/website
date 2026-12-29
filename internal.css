@@ -135,6 +135,7 @@ dialog{border:0;padding:0;width:660px;max-width:calc(100vw - 32px);max-height:90
 .accounting-overview .staff-control{margin:0}
 @media(max-width:760px){.accounting-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.staff-control-button{font-size:16px}}
 @media(max-width:450px){.accounting-metrics{grid-template-columns:1fr}}
+@media(min-width:761px){.profit-summary{grid-template-columns:repeat(5,minmax(0,1fr))}.profit-summary .metric{padding:16px 10px}.profit-summary .metric strong{font-size:clamp(16px,1.45vw,24px)}}
 .profit-summary{position:sticky;top:12px;z-index:4;box-shadow:0 6px 18px #16334b12}
 .profit-filter-scroll{min-width:0;overflow-x:auto;padding:3px 3px 8px;margin:-3px}
 .profit-filter-scroll>.profit-filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.6fr) minmax(0,1.3fr);gap:14px;margin:0;align-items:end}
@@ -144,4 +145,4 @@ dialog{border:0;padding:0;width:660px;max-width:calc(100vw - 32px);max-height:90
 .profit-filters .staff-control-button::after{position:absolute;right:12px;top:15px;margin:0}
 .profit-filters .staff-date-button::after{right:10px;top:14px}
 @media(max-width:600px){.profit-filter-scroll>.profit-filters{min-width:600px}}
-@media(max-width:760px){.profit-summary{grid-template-columns:repeat(2,minmax(0,1fr));top:8px}.profit-summary .metric{padding:14px 16px}.profit-summary .metric strong{margin:14px 0 4px;font-size:22px}}
+@media(max-width:760px){.profit-summary{grid-template-columns:repeat(2,minmax(0,1fr));position:static}.profit-summary .metric{padding:14px 16px}.profit-summary .metric strong{margin:14px 0 4px;font-size:22px}}

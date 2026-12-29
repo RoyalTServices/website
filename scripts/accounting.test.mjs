@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import {randomUUID} from 'node:crypto';
-import {shipmentPricing,accountingPayment,profitLossReport} from '../accounting-math.js';
+import {shipmentPricing,accountingPayment,profitLossReport,shipmentReportCost} from '../accounting-math.js';
 import {localStaffPreview} from '../local-staff-preview.mjs';
 
 test('Per KG times weight calculates exact paise and never reuses old declared values',()=>{
@@ -33,7 +33,7 @@ test('report searches and sorts the full result before pagination and summarizes
  assert.equal(profitLossReport(records,entries,{q:'Customer 54'}).total,1);
  assert.equal(profitLossReport(records,entries,{q:'RT-54'}).total,1);
  assert.equal(profitLossReport(records,entries,{sort:'margin_desc',page:1}).rows.length,5);
- assert.deepEqual(profitLossReport(records,entries,{q:'missing'}).summary,{cost:0,margin:0,profit:0,loss:0});
+ assert.deepEqual(profitLossReport(records,entries,{q:'missing'}).summary,{income:0,cost:0,margin:0,profit:0,loss:0});
 });
 
 test('local shipment pricing, receipts, reference payments, editing and date reports persist without losing old fields',async()=>{
@@ -51,7 +51,7 @@ test('local shipment pricing, receipts, reference payments, editing and date rep
     assert.equal((await call(`records/${id}/payments`,{...values,shipmentUpdatedAt:'old'})).status,409);
     assert.equal((await call(`records/${id}/payments`,values)).status,201);
     handler=localStaffPreview(root);const saved=(await call(`records/${id}/payments`)).data.payments[0];assert.equal(saved.amount,800);assert.equal(saved.shipment_total,1000);assert.equal(saved.difference_amount,200);assert.equal(saved.manual_margin,200);
-    const report=(await call('profit-loss?from=2026-12-23&to=2026-12-23')).data;assert.equal(report.summary.margin,200);assert.equal(report.summary.cost,800);assert.equal(report.rows[0].reference,current.reference);assert.equal((await call('profit-loss?q=does-not-exist')).data.total,0);assert.equal((await call('profit-loss?q='+encodeURIComponent(current.reference)+'&sort=margin_desc')).data.total,1);
+    const report=(await call('profit-loss?from=2026-12-23&to=2026-12-23')).data;assert.equal(report.summary.income,1000);assert.equal(report.summary.margin,200);assert.equal(report.summary.cost,800);assert.equal(report.rows[0].reference,current.reference);assert.equal((await call('profit-loss?q=does-not-exist')).data.total,0);assert.equal((await call('profit-loss?q='+encodeURIComponent(current.reference)+'&sort=margin_desc')).data.total,1);
     assert.equal((await call('profit-loss?from=2026-12-24')).data.total,0);assert.equal((await call('profit-loss?from=2026-12-24&to=2026-12-20')).status,400);
     assert.equal((await call(`records/${id}/payments/${saved.id}`,{...values,paymentAmount:'900',manualMargin:'-25',updatedAt:saved.updated_at||saved.paid_at},'PATCH')).status,200);
     const edited=(await call(`records/${id}/payments`)).data.payments;assert.equal(edited.length,1);assert.equal(edited[0].difference_amount,100);assert.equal((await call('profit-loss')).data.summary.margin,100);
@@ -65,3 +65,13 @@ test('local shipment pricing, receipts, reference payments, editing and date rep
  assert.equal(accountingPayment({vendorSubTotal:1200,vendorExtraCharges:0,extraCharges:0},{perKg:500,weight:2}).manual_margin,-200);
  assert.throws(()=>accountingPayment({vendorSubTotal:800,vendorExtraCharges:-1},{perKg:500,weight:2}));
  });
+
+test('income counts received values once, even across multiple vendor costs or no costs',()=>{
+ const shipments=[{id:'a',reference:'A',receiptStatus:'received',totalValue:25000},{id:'b',reference:'B',receiptStatus:'received',totalValue:10.25,createdAt:'2026-12-02'},{id:'c',reference:'C',receiptStatus:'pending',totalValue:100}];
+ const entries=[{shipment_id:'a',booking_date:'2026-12-01',amount:18000,manual_margin:200},{shipment_id:'a',booking_date:'2026-12-02',amount:1000,margin:0}];
+ assert.equal(shipmentReportCost(entries),19000);
+ assert.equal(shipmentReportCost([]),null);
+ assert.equal(profitLossReport(shipments,entries).summary.income,25010.25);
+ assert.equal(profitLossReport(shipments,entries,{to:'2026-12-01'}).summary.income,0);
+ assert.equal(profitLossReport(shipments,entries,{q:'B'}).summary.income,10.25);
+});

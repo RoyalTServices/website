@@ -1,4 +1,4 @@
-import {shipmentPricing,profitLossReport} from './accounting-math.js';
+import {shipmentPricing,profitLossReport,shipmentReportCost} from './accounting-math.js';
 import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {requestStore} from './request-store.mjs';
@@ -71,10 +71,10 @@ export function localStaffPreview(root,{storage=requestStore(root,{databaseUrl:'
       }
       if(pathname==='/api/internal/records'){
         if(req.method==='GET'){
-          let {records}=await storage.read();const q=(url.searchParams.get('q')||'').toLowerCase();
+          let {records,payments=[]}=await storage.read();const q=(url.searchParams.get('q')||'').toLowerCase();
           records=records.filter(r=>[r.name,r.reference,r.trackingId,r.destination].join(' ').toLowerCase().includes(q));
           for(const [param,key] of [['status','status'],['trackingStatus','trackingStatus']])if(url.searchParams.get(param))records=records.filter(r=>r[key]===url.searchParams.get(param));
-          const page=Math.max(0,Number(url.searchParams.get('page'))||0);send(res,200,{records:records.slice(page*50,page*50+50),total:records.length});return true;
+          const page=Math.max(0,Number(url.searchParams.get('page'))||0);send(res,200,{records:records.slice(page*50,page*50+50).map(r=>({...r,reportCost:shipmentReportCost(payments.filter(p=>p.shipment_id===r.id))})),total:records.length});return true;
         }
         if(req.method!=='POST')throw failure('Method not allowed.',405);
         const v=await body(req),validated=requestPayload(v,true),now=new Date().toISOString();

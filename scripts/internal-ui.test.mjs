@@ -14,7 +14,7 @@ async function mount(role,{confirmed=false,enquiry=null,initialVendors=[],noPaym
     else if(path.endsWith('/invite'))data={inviteUrl:'https://royalt.test/internal?token_hash=private-example&type=invite'};
     else if(path.endsWith('/summary'))data={counts:{shipments:1,pending:1,inTransit:0,delivered:0,exceptions:0},recent:enquiry?[enquiry]:[]};
     else if(path.endsWith('/receipts')||path.endsWith('/shipment-options'))data={records:[record],total:1};
-    else if(path.endsWith('/profit-loss'))data={rows:[{shipmentId:id,reference:record.reference,name:record.name,date:'2026-12-23',cost:800,margin:50,entryCount:1}],total:1,summary:{cost:800,margin:50,profit:50,loss:0}};
+    else if(path.endsWith('/profit-loss'))data={rows:[{shipmentId:id,reference:record.reference,name:record.name,date:'2026-12-23',cost:800,margin:50,entryCount:1}],total:1,summary:{income:1000,cost:800,margin:50,profit:50,loss:0}};
     else if(path.endsWith('/records'))data=options.method==='POST'?{record}:{records:[record],total:1};
     else if(path.endsWith('/records/'+id))data={record};
     else if(path.startsWith('/api/internal/vendors/')&&options.method==='PATCH'){const index=vendors.findIndex(v=>path.endsWith('/'+v.id));if(index>=0)vendors.splice(index,1);data={ok:true};}
@@ -85,7 +85,7 @@ test('themed dropdowns and calendar toggle, select values and dismiss without su
    button.click();[...d.querySelectorAll('[role=option]')].find(b=>b.textContent==='Received').click();await waitFor(()=>d.querySelector('dialog [name=receiptReference]'));d.querySelector('dialog [data-close]').click();
    assert.equal(d.querySelector('.staff-popup'),null);
    d.querySelector('[data-tab=profitLoss]').click();await waitFor(()=>d.querySelector('.staff-date-button'));
-   assert.match(d.querySelector('#staff-content').textContent,/Total cost/);assert.match(d.querySelector('#staff-content').textContent,/800\.00/);
+   assert.match(d.querySelector('#staff-content').textContent,/Total cost.*Total income/);assert.match(d.querySelector('#staff-content').textContent,/800\.00/);
    const reportCalls=calls.filter(c=>c.path.endsWith('/profit-loss')).length;button=d.querySelector('.staff-date-button');button.click();assert.ok(d.querySelector('.staff-calendar'));button.click();assert.equal(d.querySelector('.staff-calendar'),null);
    button.click();d.querySelector('.calendar-grid button').click();assert.match(d.querySelector('[name=from]').value,/^\d{4}-\d{2}-01$/);assert.equal(d.querySelector('.staff-calendar'),null);
    button.click();d.querySelector('h1').click();assert.equal(d.querySelector('.staff-calendar'),null);

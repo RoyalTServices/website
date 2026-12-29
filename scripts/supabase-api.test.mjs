@@ -44,3 +44,19 @@ test('hourly sync calls tracking adapters, persists normalized events and releas
   const request=req('POST',{});request.headers.authorization='Bearer '+'a'.repeat(32);const response=res();await handler(request,response,'/api/cron/tracking');
   assert.equal(response.status,200);assert.deepEqual(response.data,{processed:1,failed:0});assert.equal(rpc.find(r=>r.name==='royalt_apply_tracking').args.p_status,'delivered');assert.equal(rpc.at(-1).name,'royalt_release_sync');assert.equal(writes.find(w=>w.table==='royalt_sync_runs').value.processed,1);
 });
+
+test('admin shipment deletion clears only queued storage paths after a successful database delete',async()=>{
+ const id='11111111-1111-4111-8111-111111111111',path=id+'/'+id+'.jpg';
+ let role='staff',outcome='invoiced',removed=[],acked=[],offline=false;
+ const staff={auth:{getUser:async()=>({data:{user:{id}}})},rpc:async name=>({data:name==='royalt_staff_access'?true:outcome}),from(){return {select(){return this;},eq(){return this;},maybeSingle(){return {data:{id,role,active:true}};}};}};
+ const service={from(table){assert.equal(table,'royalt_file_cleanup');return {select(){return this;},like(key,pattern){assert.equal(pattern,id+'/%');return this;},order(){return this;},limit(){return {data:[{object_path:path}]};},delete(){return this;},in(key,paths){acked.push(...paths);return {data:[]};}};},storage:{from(bucket){assert.equal(bucket,'royalt-documents');return {remove(paths){if(offline)throw Error('offline');removed.push(...paths);return {data:[]};}};}}};
+ const handler=supabaseApi({clients:()=>({service,staff})});
+ async function remove(){
+  const request=req('POST',{reference:'RT-A',updatedAt:'2026-12-30T00:00:00Z'});request.headers.cookie='sb-test=present';
+  const response=res();await handler(request,response,'/api/internal/records/'+id+'/delete');return response;
+ }
+ assert.equal((await remove()).status,403);
+ role='admin';assert.equal((await remove()).status,409);assert.deepEqual(removed,[]);
+ outcome='deleted';offline=true;assert.equal((await remove()).data.cleanupPending,true);assert.deepEqual(acked,[]);
+ offline=false;assert.equal((await remove()).data.cleanupPending,false);assert.deepEqual(removed,[path]);assert.deepEqual(acked,[path]);
+});

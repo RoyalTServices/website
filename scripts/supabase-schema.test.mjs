@@ -69,6 +69,7 @@ test('shipment accounting migration preserves old declared values, calculates to
     await db.exec(await fs.readFile(new URL('../supabase/migrations/20261223201703_shipment_receipts_profit_loss.sql',import.meta.url),'utf8'));
     await db.exec(await fs.readFile(new URL('../supabase/migrations/20261226000000_receipt_uploads_payment_charges.sql',import.meta.url),'utf8'));
     await db.exec(await fs.readFile(new URL('../supabase/migrations/20261230000000_receipt_income.sql',import.meta.url),'utf8'));
+    await db.exec(await fs.readFile(new URL('../supabase/migrations/20261230000001_delete_shipment.sql',import.meta.url),'utf8'));
     const preserved=(await db.query('select declared_value,per_kg,total_value,receipt_status from public.royalt_shipments where id=$1',[old])).rows[0];assert.equal(Number(preserved.declared_value),1234);assert.equal(preserved.per_kg,null);assert.equal(preserved.total_value,null);assert.equal(preserved.receipt_status,'pending');
     const staff='33333333-3333-4333-8333-333333333333',session='55555555-5555-4555-8555-555555555555';
     await db.query('insert into auth.users(id) values($1)',[staff]);await db.query('insert into auth.sessions(id,user_id) values($1,$2)',[session,staff]);await db.query("insert into public.royalt_staff_profiles(id,email,role) values($1,'accounting@example.com','staff')",[staff]);
@@ -86,6 +87,23 @@ test('shipment accounting migration preserves old declared values, calculates to
     await db.exec('reset role');await db.query('delete from public.royalt_payments where id=$1',[added.id]);await db.exec('set role authenticated');
     const report=(await db.query("select public.royalt_profit_loss('2026-12-23','2026-12-23',0) as report")).rows[0].report;assert.equal(report.summary.income,1000);assert.equal(report.summary.cost,800);assert.equal(report.rows[0].cost,800);assert.equal(report.summary.margin,-25);assert.equal(report.rows[0].reference,'RT-PRICED');assert.equal(report.summary.loss,25);assert.equal((await db.query("select public.royalt_profit_loss(null,null,0,'rt-priced','margin_desc') as report")).rows[0].report.total,1);assert.equal((await db.query("select public.royalt_profit_loss(null,null,0,'no-match','margin_desc') as report")).rows[0].report.summary.cost,0);
     assert.equal((await db.query("select public.royalt_profit_loss('2026-12-24',null,0) as report")).rows[0].report.total,0);
+    const remove=async()=> (await db.query('select public.royalt_delete_shipment(id,reference,updated_at) as outcome from public.royalt_shipments where id=$1',[created.id])).rows[0].outcome;
+    await assert.rejects(remove(),/Administrator required/);
+    await db.exec("reset role;update public.royalt_staff_profiles set role='admin';set role authenticated");
+    assert.equal((await db.query("select public.royalt_delete_shipment($1,'wrong',now()) as outcome",[created.id])).rows[0].outcome,'stale');
+    await db.query("insert into public.royalt_tracking_events(shipment_id,event_key,status) values($1,'one','pending')",[created.id]);
+    await db.query("insert into public.royalt_enquiries(shipment_id,reference,customer_id,type) values($1,'RT-PRICED',$2,'booking')",[created.id,customer]);
+    const path=created.id+'/'+session+'.jpg';
+    const doc=(await db.query("insert into public.royalt_documents(shipment_id,object_path,file_name,content_type,size_bytes,kind) values($1,$2,'proof.jpg','image/jpeg',9,'receipt') returning id",[created.id,path])).rows[0];
+    await db.query("update public.royalt_shipments set receipt_document_id=$1 where id=$2",[doc.id,created.id]);
+    assert.equal(await remove(),'deleted');
+    for(const table of ['tracking_events','documents','payments','enquiries','activity'])assert.equal((await db.query('select * from public.royalt_'+table+' where shipment_id=$1',[created.id])).rows.length,0);
+    assert.equal((await db.query('select public.royalt_profit_loss() as report')).rows[0].report.total,0);
+    await db.exec('reset role');
+    assert.equal((await db.query('select object_path from public.royalt_file_cleanup')).rows[0].object_path,path);
+    await db.query("insert into public.royalt_invoices(shipment_id,invoice_number,financial_year,issued_date,buyer_name,booking_reference,total_paise,snapshot,issued_by) values($1,'TEST/1','2026-27',current_date,'Test','RT-OLD',100,'{}',$2)",[old,staff]);
+    await db.exec('set role authenticated');
+    assert.equal((await db.query('select public.royalt_delete_shipment(id,reference,updated_at) as outcome from public.royalt_shipments where id=$1',[old])).rows[0].outcome,'invoiced');
     await db.exec("select set_config('request.uid','',false)");assert.equal((await db.query('select public.royalt_profit_loss(null,null,0) as report')).rows[0].report.total,0);
     await db.exec('reset role;set role anon');await assert.rejects(db.query('select public.royalt_profit_loss(null,null,0)'),/permission denied/i);
   }finally{await db.close();}

@@ -40,10 +40,26 @@ export function supabaseApi({env=process.env,clients=supabaseClients,adapters=co
     const vendor=await result(staff.from('royalt_vendors').select('id').eq('id',id).is('deleted_at',null).maybeSingle());
     if(!vendor)throw failure('Select an existing vendor.');
   }
+  async function clearShipmentFiles(service,id){
+    try{
+      let query=service.from('royalt_file_cleanup').select('object_path');
+      if(id)query=query.like('object_path',id+'/%');
+      const files=await result(query.order('queued_at').limit(100));
+      if(!files.length)return true;
+      const paths=files.map(file=>file.object_path);
+      await result(service.storage.from('royalt-documents').remove(paths));
+      await result(service.from('royalt_file_cleanup').delete().in('object_path',paths));
+      return paths.length<100;
+    }catch{
+      console.warn('Shipment document cleanup pending');
+      return false;
+    }
+  }
   async function sync(service) {
     if(!await result(service.rpc('royalt_claim_sync')))return {busy:true};
     const started=Date.now(),run=await result(service.from('royalt_sync_runs').insert({}).select('id').single());let processed=0,failed=0;const errors=[];
     try {
+      await clearShipmentFiles(service);
       const partners=await result(service.from('royalt_courier_partners').select('code,integration_status'));
       const enabled=Object.entries(adapters).filter(([code,adapter])=>adapter.configured&&partners.some(p=>p.code===code&&p.integration_status!=='disabled')).map(([code])=>code);
       const active=enabled.length?await result(service.from(shipments).select('id,courier_partner,external_tracking_number,sync_failures').in('courier_partner',enabled).not('external_tracking_number','eq','').not('tracking_status','in','(delivered,cancelled)').neq('booking_status','cancelled').lte('next_tracking_sync',new Date().toISOString()).order('next_tracking_sync').limit(8)):[];
@@ -219,6 +235,18 @@ export function supabaseApi({env=process.env,clients=supabaseClients,adapters=co
         const payment=await result(staff.from('royalt_payments').update({...patch,updated_at:new Date().toISOString()}).eq('id',current.id).eq('shipment_id',shipment.id).eq('updated_at',current.updated_at).select('*').maybeSingle());
         if(!payment)throw failure('This payment changed. Reopen it before saving.',409);
         send(res,200,{payment});return true;
+      }
+      const deletion=pathname.match(/^\/api\/internal\/records\/([a-f0-9-]+)\/delete$/i);
+      if(deletion&&uuid(deletion[1])&&req.method==='POST'){
+        if(profile.role!=='admin')throw failure('Administrator access required.',403);
+        const {reference,updatedAt}=await jsonBody(req);
+        if(!reference||!updatedAt||!Number.isFinite(Date.parse(updatedAt)))throw failure('Reopen the shipment before deleting.');
+        const outcome=await result(staff.rpc('royalt_delete_shipment',{p_id:deletion[1],p_reference:reference,p_updated:updatedAt}));
+        if(outcome==='invoiced')throw failure('This shipment has an issued GST invoice and cannot be deleted.',409);
+        if(outcome==='invalid_path')throw failure('Check the linked documents before deleting this shipment.',409);
+        if(outcome!=='deleted')throw failure('Shipment changed or no longer exists. Reopen it and try again.',409);
+        const pending=!await clearShipmentFiles(service,deletion[1]);
+        send(res,200,{ok:true,cleanupPending:pending});return true;
       }
       const match=pathname.match(/^\/api\/internal\/records\/([a-f0-9-]+)(?:\/(events|payments|documents))?$/i);
       if(match&&uuid(match[1])) {

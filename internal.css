@@ -146,3 +146,7 @@ dialog{border:0;padding:0;width:660px;max-width:calc(100vw - 32px);max-height:90
 .profit-filters .staff-date-button::after{right:10px;top:14px}
 @media(max-width:600px){.profit-filter-scroll>.profit-filters{min-width:600px}}
 @media(max-width:760px){.profit-summary{grid-template-columns:repeat(2,minmax(0,1fr));position:static}.profit-summary .metric{padding:14px 16px}.profit-summary .metric strong{margin:14px 0 4px;font-size:22px}}
+
+#record-dialog .secondary.shipment-danger{margin-top:20px;border-color:#af3030;color:#a12323;background:#fff}
+#record-dialog .primary.shipment-danger{background:#a12323;color:white}
+#record-dialog .shipment-danger:hover{background:#821818;color:white}

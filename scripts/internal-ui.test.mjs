@@ -182,3 +182,21 @@ test('password eye button toggles visibility without submitting or changing the 
   try{const field=d.querySelector('[name=password]'),toggle=d.querySelector('[data-password-toggle]');assert.ok(toggle.querySelector('svg'));field.value='example-password';assert.equal(field.type,'password');toggle.click();assert.equal(field.type,'text');assert.equal(toggle.getAttribute('aria-label'),'Hide password');assert.equal(toggle.getAttribute('aria-pressed'),'true');toggle.click();assert.equal(field.type,'password');assert.equal(field.value,'example-password');assert.equal(calls.length,1);}
   finally{close();}
 });
+
+test('shipment deletion requires an admin and explicit confirmation',async()=>{
+ for(const role of ['staff','admin']){
+  const {window,calls,close}=await mount(role);const d=window.document;
+  try{
+   d.querySelector('[data-tab=shipments]').click();await waitFor(()=>d.querySelector('[data-record]'));
+   d.querySelector('[data-record]').click();await waitFor(()=>d.querySelector('#gst-invoice'));
+   const button=d.querySelector('#delete-shipment');
+   if(role==='staff'){assert.equal(button,null);continue;}
+   button.click();assert.ok(d.querySelector('#confirm-shipment-delete'));assert.ok(!calls.some(c=>c.path.endsWith('/delete')));
+   d.querySelector('#confirm-shipment-delete [type=submit]').click();
+   await waitFor(()=>calls.some(c=>c.path.endsWith('/delete')));
+   const call=calls.find(c=>c.path.endsWith('/delete'));
+   assert.equal(call.path,'/api/internal/records/'+id+'/delete');
+   assert.deepEqual(JSON.parse(call.options.body),{reference:record.reference,updatedAt:record.updatedAt});
+  }finally{close();}
+ }
+});
